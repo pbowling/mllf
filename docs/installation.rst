@@ -28,7 +28,7 @@ Simulations need CHARMM with pyCHARMM and a Slurm cluster, neither of which ``pi
 installs. The workflow loads CHARMM through the ``slurm:`` block's ``module`` and
 ``setup`` settings (:ref:`Launching Simulations`). Each system's simulation script also
 reads the CHARMM36 topology and parameter files; the minimal example's script reads them
-from the directory in ``CHARMM_TOPPAR`` (:doc:`examples`).
+from the directory in ``CHARMM_TOPPAR`` (:doc:`running`).
 
 The trained model is downloaded separately, from Hugging Face (:doc:`running`).
 

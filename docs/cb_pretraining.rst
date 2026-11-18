@@ -148,8 +148,8 @@ the starting exploration scale.
 
 * **Per-pair weighting** (default). :math:`R` is computed per edge and per coefficient with
   the per-edge reward used online (:doc:`cb_setup`), with the same settings in the
-  config's ``reward`` section (``barrier_target`` 2.0 and ``T_baseline`` 20 in
-  ``examples/workflow_pretrain.yaml``, as online), so well-resolved pairs drive more
+  config's ``reward`` section (``T_baseline`` 20 in ``examples/workflow_pretrain.yaml``, as
+  online), so well-resolved pairs drive more
   gradient than poorly resolved pairs in the same run. A pair's weight is zero if a
   substituent was never sampled or its ΔΔG is missing (a missing direction is filled from
   the reverse one). ``--no-per-pair-awr`` uses one weight per run.

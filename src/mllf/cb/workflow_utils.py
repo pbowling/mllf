@@ -376,9 +376,12 @@ def build_edge_weights(
 #     within each combo size: peaks 1.36 / 1.02 / 1.34 / 1.16 for 2 / 3 / 4 / 5
 #     subs at the site -- no trend with combo size, so no size scaling. Protein
 #     runs sit higher (~1.4-2.0) in the other systems but not in the four above.
-# BARRIER_TARGET = 1.2 centres on the full data; BARRIER_WIDTH = 1.52 /
-# sqrt(2 ln 2) keeps the reward >= 0.96 across 0.96-1.6.
-BARRIER_TARGET = 1.2
+# These centre near 1.2. Refitted on the iterative-flattening runs that pass
+# the end-state (production) test instead, whose every endpoint is sampled,
+# the barrier peaks at 2.0 (training/analysis/production_targets); that is the
+# target online training and pretraining use. BARRIER_WIDTH = 1.52 /
+# sqrt(2 ln 2), from the crossing-based fit, shapes only the per-pair reward.
+BARRIER_TARGET = 2.0
 BARRIER_WIDTH = 1.29
 
 # Skew / end reward widths (kcal/mol) for the pair's skew and end asymmetries

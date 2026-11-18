@@ -107,7 +107,6 @@ reward:
   # Baseline normalization values (lower = higher normalized rewards)
   P_baseline: 500.0     # Expected maximum total population
   T_baseline: 20.0      # Expected maximum total transitions (online training's value)
-  barrier_target: 2.0   # pair reward's midpoint barrier target (online training's; ALF's production-good runs peak at 2.0)
   
   # Graduated transition penalty system (per site):
   # - 0 transitions: -40.0 penalty (death floor - zero activity)

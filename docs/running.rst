@@ -4,8 +4,8 @@ Running on Your System
 This page takes a new system from prepared fragment files to production biases with the
 trained model. The model proposes biases for every pair of substituents, each simulation
 corrects those proposals, and the run ends when every substituent group you will simulate
-in production samples all of its endpoints. :doc:`examples` runs the same pipeline on a
-small system end to end, and :doc:`cb_setup` explains how the corrections work.
+in production samples all of its endpoints. :doc:`cb_setup` explains how the
+corrections work.
 
 What You Need
 -------------
@@ -18,26 +18,37 @@ What You Need
   (https://github.com/Vilseck-Lab/msld-py-prep) writes these files, and
   ``examples/minimal/14benz/`` is a complete example (:doc:`file_handling`).
 
-Getting the Model
-~~~~~~~~~~~~~~~~~
+The Model
+~~~~~~~~~
 
-The trained model is on Hugging Face. Download the checkpoint and its metadata into one
-directory:
+The trained model will be released on Hugging Face as a checkpoint,
+``best_policy_bayesian.pt``, with its ``pretrain_metadata.json``, which records the inputs
+it was trained on. The run checks your config against that file, so keep the two files in
+one directory and leave the ``unimol:`` settings at their defaults, which are the model's.
+
+Check the Installation First
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``examples/minimal/`` runs the whole pipeline on 1,4-benzene in water with everything it
+needs included, among them a small model it pretrains itself from bundled runs. From the
+repository root:
 
 .. code-block:: bash
 
-   pip install huggingface_hub
-   hf download <model-repo> best_policy_bayesian.pt pretrain_metadata.json \
-       --local-dir models/mllf
+   export CHARMM_TOPPAR=/path/to/toppar       # the CHARMM36 topology and parameter files
+   sbatch examples/minimal/run_pipeline.sh
 
-``pretrain_metadata.json`` records the inputs the model was trained on. The run checks
-your config against it, so keep the two files together and leave the ``unimol:`` settings
-at their defaults, which are the model's.
+It pretrains, scouts the system's group, runs one online epoch and reports the simulated
+time, with each simulation submitted as its own job (set ``slurm:`` in
+``examples/minimal/workflow.yaml`` for your cluster). Its runs are shortened, so it tests
+the installation rather than the biases. Outputs and a log per step go to
+``examples/minimal/output/``; delete that directory to start over.
 
 Preparing the System
 --------------------
 
-Put the fragment files in ``prep/`` and ``msld_flat.py`` beside it. For each simulation,
+Put the fragment files in ``prep/`` and ``msld_flat.py`` beside it, and set the system's
+``input_dir`` to that directory, not to ``prep/``. For each simulation,
 ``mllf`` copies the files of that run's substituents, renumbers them, writes the proposed
 biases to ``variables.py``, and runs::
 
@@ -119,8 +130,6 @@ model on one system with its corrections kept to that system's pairs:
 
    bandit:
      algorithm: hindsight
-   reward:
-     barrier_target: 2.0               # kcal/mol, the midpoint barrier biases aim for
 
    unimol:
      cache_dir: runs/embeddings_cache  # the substituents' embeddings, reused on reruns
@@ -197,8 +206,6 @@ ones that depend on your system and cluster.
        endpoint.
    * - ``deploy.update_shared_model``
      - Whether your runs also update the model itself (below).
-   * - ``reward.barrier_target``
-     - The barrier between substituents that the quadratic biases aim for (2.0 kcal/mol).
    * - ``stages[].group_max_failures``, ``group_reopen_set``, ``group_reopen_hold``
      - Optional: after this many failed runs, a group also runs short simulations of its
        reference pairs, alongside it or before its next run (:ref:`Stage Designs`).

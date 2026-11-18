@@ -263,8 +263,8 @@ correction.
      - none
      - The prebuilt replay set (``mllf replay``).
    * - ``reward.barrier_target``
-     - 1.2 kcal/mol
-     - The midpoint barrier c aims for; 2.0 is used for production-quality sampling.
+     - 2.0 kcal/mol
+     - The midpoint barrier between two substituents that c aims for.
 
 Other Update Rules
 ------------------

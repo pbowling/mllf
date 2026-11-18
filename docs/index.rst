@@ -20,8 +20,8 @@ Where to start
 --------------
 
 * New to MSLD biases: :doc:`background`.
-* Running the trained model on your system: :doc:`installation`, then :doc:`running`.
-* Checking an installation end to end: :doc:`examples`.
+* Running the trained model on your system: :doc:`installation`, then :doc:`running`,
+  which starts with a check of the installation on a small example.
 * Production runs and their free energies: :doc:`production`.
 * How the model learns, and training it yourself: :doc:`cb_setup`, :doc:`workflow` and
   :doc:`cb_pretraining`.
@@ -34,10 +34,8 @@ Where to start
    installation
    running
    production
-   examples
    analysis
    cli
-   file_handling
 
 .. toctree::
    :maxdepth: 2
@@ -47,5 +45,6 @@ Where to start
    workflow
    cb_pretraining
    unimol_representation
+   file_handling
    api
    references

@@ -33,8 +33,8 @@ Online training is driven by a YAML configuration file:
    cd mllf   # repository root
    mllf train examples/minimal/workflow.yaml
 
-:doc:`examples` walks through the 1,4-benzene (14benz) example, which first pretrains the
-model this config starts from.
+``examples/minimal/run_pipeline.sh`` runs this command on the 1,4-benzene example after
+pretraining the model its config starts from (:doc:`running`).
 
 Refinement and Deployment
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -206,7 +206,7 @@ per-pair offsets (:doc:`cb_setup`). The designs differ in when pair runs are use
   directly, and a run of ∼100 ps is often enough to see it, but every pair costs runs
   before any group is tested. ``examples/minimal/workflow.yaml`` uses this design so that
   one small run exercises every part of the pipeline (pairs, reference priority, scouting
-  and groups; :doc:`examples`).
+  and groups; :doc:`running`).
 
 The pair settings below (good runs, resolution, retirement, run length) apply to the last
 three designs.
@@ -695,14 +695,10 @@ Reward Settings
 
 Online training with ``algorithm: hindsight`` learns from hindsight targets rather than
 rewards (:doc:`cb_setup`). From the ``reward:`` block it reads ``barrier_target``, the
-midpoint barrier (kcal/mol) toward which hindsight steps c (default 1.2; the online
-configs use 2.0), and ``min_transitions_per_site``, which counts the runs meeting the
-transition floor in the epoch summary:
-
-.. code-block:: yaml
-
-   reward:
-     barrier_target: 2.0
+midpoint barrier (kcal/mol) toward which hindsight steps c (default 2.0, where the
+iterative-flattening runs that pass the end-state test sit), and
+``min_transitions_per_site``, which counts the runs meeting the transition floor in the
+epoch summary.
 
 The other keys belong to two rewards that hindsight does not use. The per-edge reward
 (``barrier_width``, ``skew_width``, ``end_width``, ``no_transition_weight``) drives the
@@ -837,11 +833,11 @@ Example Configurations
 
 * ``examples/minimal/workflow.yaml`` is the smallest complete config (one system, one
   per-system pairs-then-groups stage with scouting, hindsight with regression replay),
-  run with its pretraining by ``examples/minimal/run_pipeline.sh`` (:doc:`examples`).
+  run with its pretraining by ``examples/minimal/run_pipeline.sh``.
 * :ref:`Stage Example` is a groups-only stage, the standard design.
 * A production run scales the same keys to every prepared system: a refinement run on
   the systems the model was trained on, then a deploy run (``mode: deploy``) on systems
-  it has not seen (:doc:`examples`).
+  it has not seen (:doc:`running`).
 
 See Also
 --------
@@ -850,4 +846,4 @@ See Also
 * :doc:`unimol_representation`: the Uni-Mol node features
 * :doc:`cb_pretraining`: behavior cloning from completed simulations
 * :doc:`file_handling`: file formats and parsers
-* :doc:`examples`: running the examples
+* :doc:`running`: running the trained model on a new system
