@@ -37,9 +37,11 @@ The driver runs on a CPU node and submits each simulation as its own SLURM job (
 3. **Scouting** (``mllf scout``): one run of the system's group (site 1 substituents 1-3,
    site 2 substituents 1-2) with the new model's biases, then ``scout_summary.json`` and
    ``pair_priority.json`` (:ref:`Scouting`).
-4. **Online training** (``mllf train``): one epoch of the ``pairs_groups`` stage. The
-   training pairs cover site 1 substituents 1-4 and site 2 substituents 1-3, so 5 of the
-   9 pairs lie outside the scouted group and run even when scouting passes the group;
+4. **Online training** (``mllf train``): one epoch of the ``pairs_groups`` stage, the
+   pairs-then-groups design, which exercises every part of the online pipeline (training
+   itself usually runs groups only, :ref:`Stage Designs`). The training pairs cover
+   site 1 substituents 1-4 and site 2 substituents 1-3, so 5 of the 9 pairs lie outside
+   the scouted group and run even when scouting passes the group;
    ``advance.min_epochs: 1`` also keeps the system in the stage for that epoch. The
    system's export and the archive of its combo directories follow the epoch.
 5. **Cost** (``mllf cost``): simulated time of the online run, scouting included.
@@ -80,8 +82,9 @@ for pretraining on many systems at once.
 Staged Online Training
 ----------------------
 
-A production run uses the same keys at scale: per-system stages over each system's group
-combo sets, hindsight targets with per-pair offsets, and a pretrained Bayesian model. The
+A production run uses the same keys at scale: per-system groups-only stages over each
+system's group combo sets (:ref:`Stage Example`), hindsight targets with per-pair
+offsets, and a pretrained Bayesian model. The
 driver runs as one long SLURM job that submits the simulations:
 
 .. code-block:: bash

@@ -171,9 +171,9 @@ the starting exploration scale.
     endpoint below average.
 
 * **Run length.** The data mix short runs (∼0.1 ns) with 1 ns and longer runs. A run
-  under half of ``full_length_ns`` (default 1.0) is short. In the whole-run reward used
-  for stratified sampling, reward filtering and the fallback weight, the population and
-  transition baselines scale with run length, and a short run needs only
+  under half of ``full_length_ns`` (default 1.0) is short. In the run reward used for
+  stratified sampling, reward filtering and the fallback weight (:ref:`Run Reward`), the
+  population and transition baselines scale with run length, and a short run needs only
   ``explore_min_transitions`` crossings per site.
 
   These keys go in the config's ``reward`` section. The length comes from
@@ -219,6 +219,51 @@ both (reading a dataset also reads one level into its combos).
 Graphs are built once and kept in memory for all epochs. Many runs share a prep
 directory, so embedding computation scales with the number of distinct preps rather than
 runs, and ``unimol.cache_embeddings`` keeps the embeddings on disk between invocations.
+
+.. _Run Reward:
+
+Run Reward
+~~~~~~~~~~
+
+The stratified, minimum-reward and best-only filters, and the weight of a run without
+per-pair data, use a *run reward*, one number per simulation (the ``reward:`` block of
+the config). It is built so that a degenerate run, such as one that settles into a single
+substituent, scores below any run that samples:
+
+.. math::
+
+   R = \left(\frac{N_{\text{visited}}}{N_{\text{subs}}}\right)^2 (R_P + R_T + R_{\text{entropy}}) - \min(60,\; P_{\text{trans}} + P_{\text{conc}})
+
+* :math:`R_P = w_P \, C_F \sum_{k\,\text{visited}} p_k / P_{\text{baseline}}` rewards
+  population, discounted by :math:`C_F = \min(1, T_{\min}/2N_{\text{req}})` because
+  populations from runs with few transitions are not yet reliable. A run that visits
+  fewer than :math:`\max(2, 1.5\,N_{\text{sites}})` substituents gets only a token
+  :math:`R_P`.
+* :math:`R_T = w_T \sum_s T_s / T_{\text{baseline}}` if every site reaches
+  :math:`N_{\text{req}}` = ``min_transitions_per_site`` transitions (×1.5 above twice that
+  on average), and 0 otherwise.
+* :math:`R_{\text{entropy}}` is ``entropy_bonus`` times the normalized Shannon entropy of
+  the populations.
+* :math:`P_{\text{trans}}` is set by the worst site, so one failing site cannot hide
+  behind good ones: 40, 32 or 24 for :math:`T_{\min}` = 0, 1 or 2, then
+  :math:`2 + 2(N_{\text{req}} - T_{\min})` up to :math:`N_{\text{req}}`, plus 4 per
+  additional failing site.
+* :math:`P_{\text{conc}}` adds :math:`2\gamma` times the excess for each site where one
+  substituent holds more than 0.8 of the population.
+
+The population and transition baselines scale with run length (above). The defaults:
+
+.. code-block:: yaml
+
+   reward:
+     w_P: 0.5
+     w_T: 0.75
+     gamma: 4.0
+     P_baseline: 500.0
+     T_baseline: 50.0
+     min_transitions_per_site: 10
+     entropy_bonus: 8.0
+     concentration_penalty_threshold: 0.8
 
 See Also
 --------

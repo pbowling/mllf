@@ -12,9 +12,9 @@ of substituents it sampled (:doc:`cb_setup`). The pipeline has five parts:
    system (:ref:`Combination Generation`).
 2. **A held-out split** sets aside pairs that training never runs, so validation measures
    the shared model alone (:ref:`Held-Out Validation`).
-3. **Staged online training** moves each system on its own schedule from pairs of
-   substituents to the substituent groups used in production
-   (:ref:`Staged Online Training`).
+3. **Staged online training** runs each system's substituent groups, the combinations
+   simulated in production, until every group samples all of its endpoints, on each
+   system's own schedule (:ref:`Staged Online Training`).
 4. **Production biases** are exported per group for each finished system
    (:ref:`Production Biases`).
 5. **Cost accounting** records simulated nanoseconds per system and stage, measured the
@@ -59,7 +59,8 @@ shared model is trained across all of them. The top-level sections are:
 * **training**: policy and optimizer settings
 * **bandit**: the learning algorithm (``algorithm: hindsight``) and its settings
   (:doc:`cb_setup`)
-* **reward**: run-reward weights and thresholds (:ref:`Reward Function`)
+* **reward**: the hindsight barrier target and the run-reward settings
+  (:ref:`Reward Settings`)
 * **output**: the checkpoint directory and frequency
 * **slurm**: cluster submission settings (:ref:`Launching Simulations`)
 
@@ -157,21 +158,46 @@ Directory Structure
 Staged Online Training
 ----------------------
 
-Why Pairs Come First
-~~~~~~~~~~~~~~~~~~~~
+Production simulates a *group* of substituents at once, so a system is done when each of
+its groups samples every endpoint. With ``curriculum.per_system: true``, each system
+follows its stages on its own: a system the model already predicts well finishes in a few
+epochs, a poorly predicted one keeps running, and every epoch's batch mixes systems at
+different points. Progress is kept in ``<output.base_dir>/system_stages.json``, so a
+resumed run continues each system where it stopped.
 
-Production simulates a *group* of substituents at once, but a group run is a poor source
-of corrections. When it fails, the trajectory rarely shows which pair's biases were wrong,
-and each attempt costs the full simulation length. A *pair* run isolates one pair, so its
-λ trajectory measures that pair's linear (b) and quadratic (c) error directly
-(:doc:`cb_setup`), and a run of ∼100 ps is often enough to see it. The workflow therefore
-resolves pairs first and runs each group only once the pairs it depends on are known.
+.. _Stage Designs:
 
-With ``curriculum.per_system: true``, each system follows this schedule on its own. A
-system the model already predicts well finishes its pairs in a few epochs, while a poorly
-predicted one keeps running pairs, and every epoch's batch mixes systems at different
-points. Progress is kept in ``<output.base_dir>/system_stages.json``, so a resumed run
-continues each system where it stopped.
+Stage Designs
+~~~~~~~~~~~~~
+
+A stage can run groups, pairs of substituents, or both. Every run, group or pair, gives
+per-pair hindsight corrections from its λ trajectory and updates the shared model and the
+per-pair offsets (:doc:`cb_setup`). The designs differ in when pair runs are used.
+
+* **Groups only** (the standard design). Every group runs at full length from the first
+  epoch until one of its runs passes the end-state test (:ref:`Advance Criteria`), and no
+  pair runs. A group run corrects all of its pairs at once, and the group end-term
+  correction handles end terms that stack over a substituent's partners at a shared
+  endpoint. The stage's pair pool is an empty combo set, and ``group_ready_fraction: 0``
+  makes every group ready at once (:ref:`Stage Example`).
+* **Groups with pairs.** As groups only, but a group that fails ``group_max_failures``
+  runs reopens its pairs in ``group_reopen_set`` (usually the reference pairs), and with
+  ``group_reopen_hold: false`` they run as short pair runs alongside it. Their offsets
+  reach the group's next runs, and they stop when they resolve or retire or the group
+  passes.
+* **Groups, then pairs.** As groups with pairs, but with ``group_reopen_hold: true``
+  (default) the failing group waits until its reopened pairs resolve or retire, then runs
+  again.
+* **Pairs, then groups.** Pairs run first, and a group joins the pool once
+  ``group_ready_fraction`` of its reference pairs are resolved. A pair run isolates one
+  pair, so its trajectory measures that pair's linear (b) and quadratic (c) error
+  directly, and a run of ∼100 ps is often enough to see it, but every pair costs runs
+  before any group is tested. ``examples/minimal/workflow.yaml`` uses this design so that
+  one small run exercises every part of the pipeline (pairs, reference priority, scouting
+  and groups; :doc:`examples`).
+
+The pair settings below (good runs, resolution, retirement, run length) apply to the last
+three designs.
 
 Terms
 ~~~~~
@@ -196,16 +222,19 @@ The following terms are used throughout this section and in the code
   full-length test is also resolved. Resolved pairs leave the pool.
 * **Retired pair**: a pair that has run in a set number of the stage's epochs without
   resolving. It leaves the pool and no longer holds back its groups.
-* **Group test**: every substituent at each site holds at least
-  ``min_population_ratio / n_subs`` of the site's population, and each site has at least
-  ``min_site_transitions`` transitions, pooled over the group's last
-  ``group_pass_window`` runs. A group that passes is retired.
+* **Group test**: how a group passes, the end-state test of ``advance.production`` (one
+  run in which every substituent samples its endpoint), or without it the pooled
+  population test of ``min_population_ratio`` and ``min_site_transitions`` over the group's
+  last ``group_pass_window`` runs (:ref:`Advance Criteria`). A group that passes is
+  retired and its passing run is exported.
+
+.. _Stage Example:
 
 Example
 ~~~~~~~
 
-The stage below holds both pairs and groups, with the system list shortened to one
-system; keys it leaves out take the hindsight defaults.
+A groups-only stage, with the system list shortened to one system; keys it leaves out take
+the hindsight defaults.
 
 .. code-block:: yaml
 
@@ -214,55 +243,43 @@ system; keys it leaves out take the hindsight defaults.
    systems:
      - name: luis_bace_solvent
        input_dir: training/systems/luis_bace_solvent
-       out_dir: training/simulations_online_1/luis_bace_solvent/
+       out_dir: training/simulations/luis_bace_solvent/
        solvent_state: solv
        include_patterns: [msld_flat.py]
-       combo_sets: {ref_pairs: alf_group_ref_pairs, group_pairs: alf_group_pairs,
-                    groups: alf_groups}
+       combo_sets: {ref_pairs: alf_group_ref_pairs, no_pairs: [], groups: alf_groups}
        export_combo_set: groups
 
    curriculum:
      enabled: true
      per_system: true
-     max_train_combos_per_stage: 500      # pairs + groups per epoch, all systems
-     min_combos_per_system: 12
-     combos_per_system: reference_pairs
+     max_train_combos_per_stage: 400      # above the number of groups: all run each epoch
      stages:
-       - name: pairs_groups
-         combo_set: group_pairs           # every within-group pair
-         reference_set: ref_pairs
-         reference_pair_bonus: 1.0
-         reference_priority: strict
-         retire_after_epochs: 5
-         retire_requires_success: reference
-         retire_min_successes: 0
-         reference_retire_after_epochs: 10
-         scouting: training/scouting/oct27
-         prioritize_unvisited: false
-         run_steps: {equil: 13000, prod: 39000}
-         bracketed_run_steps: {equil: 13000, prod: 112000}
-         confirm_full_length: false
-         explore_min_transitions: 5
-         explore_min_fraction: 0.1
+       - name: groups_only
+         combo_set: no_pairs              # an empty pair pool
+         reference_set: ref_pairs         # names each system's reference pairs (reports)
          group_set: groups
-         group_ready_fraction: 0.67
-         group_min_resolved_per_site: 1
-         group_max_failures: 3
-         epochs: 25
+         group_ready_fraction: 0.0        # every group runs from the first epoch
+         group_min_resolved_per_site: 0
+         run_steps: {equil: 13000, prod: 39000}   # held-out validation pairs
+         epochs: 30
          advance:
            type: groups_done
-           fraction: 1.0
-           successes: 2
-           max_offset_sd: {linear: 1.0, quadratic: 3.0}
-           min_population_ratio: 0.0      # group test: every substituent sampled
+           min_population_ratio: 0.0
            min_site_transitions: 0
+           production: {min_end_share: 0.02, min_visits_per_ns: 2.0}
 
    validation_per_system: 4
    eval_schedule: stage
 
-A system in this stage runs ∼104 ps pair runs, reference pairs first, until two thirds
-of a group's reference pairs are resolved. That group then runs at full length, and the
-system is done once every group has passed.
+   bandit:
+     algorithm: hindsight
+     group_offset_dims: [linear, quadratic]   # per-pair b and c offsets in group runs
+
+Each system's groups run at full length every epoch until each has passed the end-state
+test, at most 30 epochs. For groups with pairs, add ``group_max_failures: 3``,
+``group_reopen_set: ref_pairs`` and ``group_reopen_hold: false`` to the stage; for
+pairs, then groups, give the stage a pair pool (``combo_set``) and a
+``group_ready_fraction`` above 0, as in ``examples/minimal/workflow.yaml``.
 
 What Happens Each Epoch
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -270,12 +287,14 @@ What Happens Each Epoch
 For each system that has not finished, the driver carries out six steps.
 
 1. **Builds the pool** from the stage's combos (``combo_set``, or the manifest filtered by
-   the stage's site and substituent limits), less held-out, resolved and retired pairs.
-   A stage that leaves a system no combos is skipped for that system.
+   the stage's site and substituent limits), less held-out, resolved and retired pairs,
+   plus the pairs a failed group reopened from ``group_reopen_set``. In a groups-only
+   stage the pair pool is empty. A stage that leaves a system neither pairs nor groups is
+   skipped for that system.
 2. **Adds ready groups.** A group joins the pool once ``group_ready_fraction`` of its
    reference pairs are resolved (retired ones are left out of the count) with at least
    ``group_min_resolved_per_site`` resolved at every site, and stays until it passes the
-   group test.
+   group test. With ``group_ready_fraction: 0`` every group is ready from the start.
 3. **Sets each system's share** of ``max_train_combos_per_stage``. With
    ``combos_per_system: reference_pairs``, the share is proportional to the system's
    number of reference pairs, with ``min_combos_per_system`` as the floor, so a system
@@ -305,7 +324,8 @@ Run Length
 
 ``run_steps: {equil, prod}`` (MD steps) sets the length of a stage's pair runs. It is
 written into each combination's copy of ``msld_flat.py`` (the ``esteps`` and ``nsteps``
-lines), so the system's template is never changed. Group runs are always full length.
+lines), so the system's template is never changed. Group runs are full length unless
+``group_run_steps`` sets them.
 
 A short run has fewer frames and crossings than a full-length one, so a good short run is
 weaker evidence. With ``confirm_full_length: true`` (default), a good short run earns the
@@ -325,8 +345,8 @@ a pair runs ``bracketed_run_steps`` instead of ``run_steps``, and with
 
 .. _Retiring Pairs:
 
-Retiring Pairs
-~~~~~~~~~~~~~~
+Retiring and Reopening Pairs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 A pair that never crosses would hold its groups back for the whole stage, although a
 group run can still sample its substituents through their other pairs. With
@@ -337,11 +357,15 @@ needs before it may retire. With ``reference``, reference pairs retire after
 (default 1), and other pairs retire after ``retire_after_epochs`` with none. ``true``
 requires one good run of every pair, and ``false`` (default) none.
 
-A group that fails ``group_max_failures`` runs goes back to the pair phase. Its pairs with
-a substituent its failed runs left unsampled are reopened (they must resolve again, with a
-fresh retirement allowance), and the group waits for them. A run in which the group
-correction lowered the group's end terms (:doc:`cb_setup`) does not count as a failure,
-since it tested values that have since changed.
+A group that fails ``group_max_failures`` runs reopens its pairs with a substituent its
+failed runs left unsampled (they must resolve again, with a fresh retirement allowance).
+With ``group_reopen_set``, only its pairs in that set reopen (all of them when none of
+those holds an unsampled substituent), and they join the pool even in a groups-only
+stage. With ``group_reopen_hold: true`` (default) the group waits for its reopened pairs;
+with ``false`` it keeps running each epoch while they run alongside it, and they leave the
+pool when the group passes. A run in which the group correction lowered the group's end
+terms (:doc:`cb_setup`) does not count as a failure, since it tested values that have
+since changed.
 
 .. _Scouting:
 
@@ -419,8 +443,8 @@ Stage Settings
      - Slow-crossing runs that resolve a pair, and the crossings each needs (default 3).
        0 turns this off.
    * - ``group_set``
-     - The combo set of groups that join the pool once ready. A stage with groups but an
-       empty pair pool (groups only) runs its groups.
+     - The combo set of groups that join the pool once ready. With an empty pair pool
+       (groups only), the stage runs only its groups.
    * - ``group_ready_fraction`` / ``group_min_resolved_per_site``
      - Share of a group's reference pairs that must be resolved (default 1.0), and the
        fewest resolved at each site (default 0).
@@ -428,14 +452,20 @@ Stage Settings
      - Recent group runs pooled in the group test; the run that sampled the most
        substituents is exported.
    * - ``group_max_failures``
-     - Failed runs after which a group goes back to the pair phase. Omit to keep running
-       it.
+     - Failed runs after which a group reopens its pairs (:ref:`Retiring Pairs`). Omit to
+       keep running it alone.
+   * - ``group_reopen_set`` / ``group_reopen_hold``
+     - The combo set whose pairs a failed group reopens (default: all of its pairs with an
+       unsampled substituent), and whether the group waits for them (default true) or runs
+       alongside them (false).
    * - ``advance``
      - When a system may leave the stage early (below).
 
 Keys that set an entire epoch's training in the global curriculum (``update_policy``,
 ``reward_override``, ``policy_lr``, ``bc_mode``) do not apply in per-system mode, where
 one epoch holds systems at different stages.
+
+.. _Advance Criteria:
 
 Advance Criteria
 ~~~~~~~~~~~~~~~~
@@ -448,18 +478,19 @@ is checked.
   default 2, and ``max_offset_sd``). ``scope: pool`` (default) counts every pair in the
   pool, and ``scope: visited`` counts only pairs run in this stage, which lets a stage end
   without running every pair of a large site.
-* ``groups_done``: ``fraction`` of the system's groups have passed the group test
-  (``min_population_ratio``, default 0.5, and ``min_site_transitions``, default 10).
-  ``successes`` and ``max_offset_sd`` still define resolved pairs, which decide when a
-  group is ready. ``production: {min_end_fraction, min_visits_per_ns}`` replaces the group
-  test with the end-state test: in one run, with no pooling over runs, every substituent
-  spends at least ``min_end_fraction`` (default 0.01) of the frames at λ ≥ 0.99 and
-  enters its endpoint at least ``min_visits_per_ns`` (default 2) times per ns
-  (``system_stages.production_balanced``). ``min_end_share`` replaces the flat floor with
-  one that scales with site size: each of a site's n substituents needs at least
-  ``min_end_share / n`` of the frames, so 0.02 asks 1% of each substituent at a site of
-  two and 0.4% at a site of five. A flat 1% asks a large site's substituents for most of
-  their fair share of the endpoint time, and a small site's for a fraction of it.
+* ``groups_done``: ``fraction`` of the system's groups have passed the group test.
+  ``production:`` sets the end-state test, the standard one: in one run, with no pooling
+  over runs, every substituent spends at least ``min_end_share / n`` of the frames at
+  λ ≥ 0.99 (n substituents at its site) and enters its endpoint at least
+  ``min_visits_per_ns`` (default 2) times per ns (``system_stages.production_balanced``).
+  This is what production post-processing needs, every endpoint sampled, rather than
+  every pair crossing directly. ``min_end_share: 0.02`` asks 1% of each substituent at a
+  site of two and 0.4% at a site of five; a flat ``min_end_fraction`` (default 0.01)
+  would ask a large site's substituents for most of their fair share of the endpoint time
+  and a small site's for a fraction of it. Without ``production:``, a group passes on its
+  pooled populations instead (``min_population_ratio``, default 0.5, and
+  ``min_site_transitions``, default 10, over ``group_pass_window`` runs). ``successes``
+  and ``max_offset_sd`` still define resolved pairs, which decide when a group is ready.
 * ``combos_balanced``: the latest run of ``fraction`` of the stage's combos (at least
   ``min_combos``) passes the group test, for a stage of multi-substituent combos without
   explicit groups.
@@ -651,57 +682,28 @@ stop training, since that many usually means a broken setup. A finished job's ou
 parsed for populations, transitions, pair profiles and simulated time
 (:doc:`file_handling`).
 
-.. _Reward Function:
+.. _Reward Settings:
 
-Reward Function
+Reward Settings
 ---------------
 
-The ``reward:`` block sets a *run reward*, one number per simulation summarizing how well
-it sampled. It is reported as the epoch's average reward, decides ``progression: reward``
-in the global curriculum, and weights runs in pretraining (:doc:`cb_pretraining`).
-Hindsight updates do not use it (:doc:`cb_setup`). The ``barrier_*``, ``skew_width``,
-``end_width`` and ``no_transition_weight`` keys belong to the per-edge reward described
-there.
-
-The run reward is built so that a degenerate run, such as one that settles into a single
-substituent, scores below any run that samples:
-
-.. math::
-
-   R = \left(\frac{N_{\text{visited}}}{N_{\text{subs}}}\right)^2 (R_P + R_T + R_{\text{entropy}}) - \min(60,\; P_{\text{trans}} + P_{\text{conc}})
-
-* :math:`R_P = w_P \, C_F \sum_{k\,\text{visited}} p_k / P_{\text{baseline}}` rewards
-  population, discounted by :math:`C_F = \min(1, T_{\min}/2N_{\text{req}})` because
-  populations from runs with few transitions are not yet reliable.
-* :math:`R_T = w_T \sum_s T_s / T_{\text{baseline}}` if every site reaches
-  :math:`N_{\text{req}}` = ``min_transitions_per_site`` transitions (×1.5 above twice that
-  on average), and 0 otherwise.
-* :math:`R_{\text{entropy}}` is ``entropy_bonus`` times the normalized Shannon entropy of
-  the populations.
-* :math:`P_{\text{trans}}` is set by the worst site, so one failing site cannot hide
-  behind good ones: 40, 32 or 24 for :math:`T_{\min}` = 0, 1 or 2, then
-  :math:`2 + 2(N_{\text{req}} - T_{\min})` up to :math:`N_{\text{req}}`, plus 4 per
-  additional failing site.
-* :math:`P_{\text{conc}}` adds :math:`5\gamma` times the excess for each site where one
-  substituent holds more than 0.8 of the population.
+Online training with ``algorithm: hindsight`` learns from hindsight targets rather than
+rewards (:doc:`cb_setup`). From the ``reward:`` block it reads ``barrier_target``, the
+midpoint barrier (kcal/mol) toward which hindsight steps c (default 1.2; the online
+configs use 2.0), and ``min_transitions_per_site``, which counts the runs meeting the
+transition floor in the epoch summary:
 
 .. code-block:: yaml
 
-   reward:                                   # defaults
-     w_P: 0.5
-     w_T: 0.75
-     gamma: 4.0
-     P_baseline: 500.0
-     T_baseline: 50.0
-     min_transitions_per_site: 10
-     entropy_bonus: 8.0
-     concentration_penalty_threshold: 0.8
-     # per-edge reward (cb_setup)
-     barrier_target: 1.2                     # kcal/mol
-     barrier_width: 1.29                     # kcal/mol
-     skew_width: 0.78
-     end_width: 0.58
-     no_transition_weight: 0.2
+   reward:
+     barrier_target: 2.0
+
+The other keys belong to two rewards that hindsight does not use. The per-edge reward
+(``barrier_width``, ``skew_width``, ``end_width``, ``no_transition_weight``) drives the
+``reinforce`` algorithm and the ``awr`` update target (:doc:`cb_setup`). The run reward,
+one number per simulation, is reported as each epoch's average reward, decides
+``progression: reward`` in the global curriculum, and weights and filters runs in
+pretraining (:ref:`Run Reward`).
 
 .. _Global Curriculum:
 
@@ -710,9 +712,9 @@ Global Curriculum
 
 Without ``per_system``, all systems move through the stages together: every epoch draws
 from one stage, and the stage changes for every system at once. This suits REINFORCE
-training and small single-system runs such as the 14benz example. Because the slowest
-system sets each stage's length, systems the model already predicts well keep spending
-simulations, which is why staged training uses per-system mode.
+training and single-system runs. Because the slowest system sets each stage's length,
+systems the model already predicts well keep spending simulations, which is why staged
+training, the minimal example included, uses per-system mode.
 
 Stages typically run from single-site pairs, through larger single-site combinations, to
 multi-site combinations, since smaller combinations expose their own errors more directly:
@@ -824,8 +826,9 @@ Example Configurations
 ----------------------
 
 * ``examples/minimal/workflow.yaml`` is the smallest complete config (one system, one
-  per-system stage with scouting, hindsight with regression replay), run with its
-  pretraining by ``examples/minimal/run_pipeline.sh`` (:doc:`examples`).
+  per-system pairs-then-groups stage with scouting, hindsight with regression replay),
+  run with its pretraining by ``examples/minimal/run_pipeline.sh`` (:doc:`examples`).
+* :ref:`Stage Example` is a groups-only stage, the standard design.
 * A production run scales the same keys to every prepared system: a refinement run on
   the systems the model was trained on, then a deploy run (``mode: deploy``) on systems
   it has not seen (:doc:`examples`).
