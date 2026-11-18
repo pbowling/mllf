@@ -1,12 +1,14 @@
-Workflow System
-===============
+Training the Model Online
+=========================
 
 Overview
 --------
 
-The online workflow takes a set of systems from fragment files to production biases. A
-shared model proposes biases, and every simulation corrects both the model and the pair
-of substituents it sampled (:doc:`cb_setup`). The pipeline has five parts:
+This page is the reference for training and refining the shared model: running many
+systems together, holding out pairs to validate the model, and comparing the cost with
+iterative flattening. To use the trained model on a new system, :doc:`running` is all
+that is needed. A training run proposes biases, and every simulation corrects both the
+model and the pairs it sampled (:doc:`cb_setup`). The pipeline has five parts:
 
 1. **Combination generation** enumerates the site and substituent combinations of each
    system (:ref:`Combination Generation`).
@@ -32,10 +34,20 @@ Online training is driven by a YAML configuration file:
    mllf train examples/minimal/workflow.yaml
 
 :doc:`examples` walks through the 1,4-benzene (14benz) example, which first pretrains the
-model this config starts from. The driver itself is
-``mllf.cb.training_loop.run_training``: setup in ``mllf.cb.training_setup``, one epoch's
-simulations and updates in ``mllf.cb.reinforce_trainer`` (``epoch_runs`` /
-``epoch_updates``).
+model this config starts from.
+
+Refinement and Deployment
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The released model is built in two steps. Pretraining fits it to completed simulations
+(:doc:`cb_pretraining`), and a **refinement** run (``mode: train``) then trains it online
+on the systems of the pretraining data, with groups-only stages and held-out pairs, so
+that its first proposals for groups sample their endpoints rather than only reproduce
+past biases. **Deployment** (``mode: deploy``) runs a finished model on systems it was
+not trained on, which is how the model is evaluated and how it is used
+(:ref:`Testing on New Systems`). A user of the released model needs only deployment;
+refinement is needed only to retrain the model, for example after adding systems to the
+pretraining data.
 
 Configuration Format
 ~~~~~~~~~~~~~~~~~~~~
@@ -202,8 +214,7 @@ three designs.
 Terms
 ~~~~~
 
-The following terms are used throughout this section and in the code
-(``mllf.cb.system_stages``, ``mllf.cb.hindsight``).
+The following terms are used throughout this section and in the logs.
 
 * **Group**: a set of substituents simulated together in production, usually one of the
   system's iterative-flattening groups (:ref:`Combo Sets`). Its first substituent at each
@@ -226,7 +237,7 @@ The following terms are used throughout this section and in the code
   run in which every substituent samples its endpoint), or without it the pooled
   population test of ``min_population_ratio`` and ``min_site_transitions`` over the group's
   last ``group_pass_window`` runs (:ref:`Advance Criteria`). A group that passes is
-  retired and its passing run is exported.
+  retired, and its passing run is recorded in its export (:ref:`Production Biases`).
 
 .. _Stage Example:
 
@@ -375,7 +386,7 @@ Scouting
 A stage's ``scouting:`` directory holds one ∼1 ns run per group of its ``group_set`` with
 the starting model's biases, and is applied once, before the system's first epoch in the
 stage. A group whose scouting run sampled every substituent
-has passed (its scouting run is the exported run), a pair whose scouting run passed the
+has passed (its scouting run is recorded as the passing run), a pair whose scouting run passed the
 full-length test is resolved, and the scouting runs' simulated time enters the cost
 ledger. The directory's ``pair_priority.json`` (or the stage's ``scout_priority`` file)
 ranks the reference pairs by how hard scouting found them, from tier 0 (a substituent
@@ -450,7 +461,7 @@ Stage Settings
        fewest resolved at each site (default 0).
    * - ``group_pass_window``
      - Recent group runs pooled in the group test; the run that sampled the most
-       substituents is exported.
+       substituents is recorded as the passing run.
    * - ``group_max_failures``
      - Failed runs after which a group reopens its pairs (:ref:`Retiring Pairs`). Omit to
        keep running it alone.
@@ -482,7 +493,7 @@ is checked.
   ``production:`` sets the end-state test, the standard one: in one run, with no pooling
   over runs, every substituent spends at least ``min_end_share / n`` of the frames at
   λ ≥ 0.99 (n substituents at its site) and enters its endpoint at least
-  ``min_visits_per_ns`` (default 2) times per ns (``system_stages.production_balanced``).
+  ``min_visits_per_ns`` (default 2) times per ns.
   This is what production post-processing needs, every endpoint sampled, rather than
   every pair crossing directly. ``min_end_share: 0.02`` asks 1% of each substituent at a
   site of two and 0.4% at a site of five; a flat ``min_end_fraction`` (default 0.01)
@@ -501,8 +512,8 @@ is checked.
 Combo Sets
 ~~~~~~~~~~
 
-Named **combo sets** let a stage run exactly the combinations that matter
-(``mllf.file_handling.combo_sets``). The built-in sets come from each system's
+Named **combo sets** let a stage run exactly the combinations that matter. The built-in
+sets come from each system's
 iterative-flattening groups (``<alf_root>/<system>_group*``), so the online run and the
 baseline simulate the same substituent sets and their costs compare directly:
 
@@ -568,15 +579,10 @@ pair's linear-offset variance.
   subset in ``export_combo_dir``.
 
 Each exported group also gets ``CONFIDENCE.txt`` and ``confidence.json``, which record
-whether the group passed its group test and, for each of its pairs, whether the pair was
-resolved, run but not resolved, or never run (with visits, good runs and the b and c
-offset uncertainty). A group that never passed is renamed ``<group>_unconverged``. Its
-biases are the best available estimate but have not been shown to sample, so they should
-be checked before production.
-
-Cross-site couplings are not predicted and are exported as 0. The exported biases are
-therefore complete for groups whose perturbed substituents share one site, and a starting
-point for multi-site groups.
+whether the group passed its group test (and which run passed) and, for each of its
+pairs, whether the pair was resolved, run but not resolved, or never run (with visits,
+good runs and the b and c offset uncertainty). The naming of unconverged groups and the
+cross-site couplings are as described in :doc:`running` (Results).
 
 ``curriculum.export_final_biases: false`` skips the export. To export or label a finished
 run:
@@ -593,7 +599,7 @@ Testing on New Systems
 ~~~~~~~~~~~~~~~~~~~~~~
 
 ``mode: deploy`` runs a trained model through the same per-system stages on systems it
-was not trained on:
+was not trained on (:doc:`running` describes it from a user's side):
 
 .. code-block:: yaml
 
@@ -616,8 +622,8 @@ Simulation Cost
 
 The comparison that matters is simulated time to converged biases, so both methods are
 measured in nanoseconds in the same way. Each finished run's simulated time is added to
-``<output.base_dir>/cost_ledger.json`` by system, stage, and training or validation
-(``mllf.cb.cost_ledger``). The time is read from the dynamics calls in the CHARMM output
+``<output.base_dir>/cost_ledger.json`` by system, stage, and training or validation. The
+time is read from the dynamics calls in the CHARMM output
 and includes equilibration, since that is compute spent. The iterative-flattening cost of
 the same systems is read the same way from the run outputs named in the pretraining
 datasets:
@@ -641,8 +647,8 @@ Launching Simulations
 ~~~~~~~~~~~~~~~~~~~~~
 
 Each combo's biases are written to ``variables.py``, and its simulation is submitted as one
-SLURM job per combo per epoch (``mllf.cb.slurm.submit_epoch_simulation``). The job script
-is built from the config's ``slurm:`` block (``mllf.slurm``), where every key becomes an
+SLURM job per combo per epoch. The job script is built from the config's ``slurm:``
+block, where every key becomes an
 ``#SBATCH`` option, so any sbatch setting can be used without code changes:
 
 .. code-block:: yaml
@@ -756,6 +762,8 @@ triplets, in proportion to how many of each exist.
 epochs, ``reward`` once the average reward over the last 5 epochs reaches
 ``reward_threshold``, and ``both`` when both hold.
 
+.. _Checkpointing and Resume:
+
 Checkpointing and Resume
 ------------------------
 
@@ -792,6 +800,8 @@ epoch, falling back to ``pretrain.model_path`` if that checkpoint cannot be load
 combo's Uni-Mol embeddings and graph tensors are saved to ``graph_data.pt`` in its run
 directory before submission, so the update after the SLURM wait reloads them rather than
 recomputing them or holding every combo in memory.
+
+.. _Archiving Combinations:
 
 Archiving Combinations
 ----------------------

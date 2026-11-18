@@ -58,54 +58,10 @@ Set ``input_dir: examples/minimal/14benz``, not ``.../prep``, for this system. F
 found in both the input directory and its ``prep/``, but ``msld_flat.py`` and the support
 files are copied from the input directory itself.
 
-Pretraining
------------
+Next Steps
+----------
 
-Pretraining warm-starts the policy from completed simulations (:doc:`cb_pretraining`):
-
-.. code-block:: bash
-
-   # collect run directories into pretraining records
-   mllf collect previous_runs/14benz_solv \
-       --output-dir pretraining/14benz_solv
-
-   # behavior cloning
-   mllf pretrain --pretraining-dir pretraining/14benz_solv \
-       --output-dir models/14benz_pretrain --config examples/workflow_pretrain.yaml \
-       --epochs 50
-
-Then set ``pretrain.model_path: models/14benz_pretrain/best_policy.pt`` in the workflow
-config (``best_policy_bayesian.pt``, written with ``--bayesian-heads``, for
-``algorithm: hindsight``). ``examples/pretrain_with_filtering.sh`` is the SLURM launcher
-for pretraining on many systems at once.
-
-Staged Online Training
-----------------------
-
-A production run uses the same keys at scale: per-system groups-only stages over each
-system's group combo sets (:ref:`Stage Example`), hindsight targets with per-pair
-offsets, and a pretrained Bayesian model. The
-driver runs as one long SLURM job that submits the simulations:
-
-.. code-block:: bash
-
-   sbatch --time=4-00:00:00 --wrap "mllf train online.yaml"
-   tail -f checkpoints/epoch_summary.log          # output.base_dir; one block per epoch
-
-   # simulated time so far, against the iterative-flattening runs of the same systems
-   mllf cost checkpoints --pretraining-root pretraining
-
-A refinement run on the systems the model was trained on comes first. A deploy run
-(``mode: deploy``, :ref:`Testing on New Systems`) then starts from its final model on
-systems it has not seen. Which systems enter a run should follow from what is prepared
-and from how well the pretrained model predicts each one.
-
-Adding a System
----------------
-
-1. Prepare ``siteN_subM_pres.rtf`` / ``_frag.pdb`` files, ``core.rtf`` / ``core.pdb`` and a
-   working ``msld_flat.py``, typically with
-   `msld-py-prep <https://github.com/Vilseck-Lab/msld-py-prep>`_ (:doc:`file_handling`).
-2. Add an entry to ``systems:`` with its ``input_dir``, ``out_dir`` and ``solvent_state``.
-3. Run the minimal configuration first. A single stage of single-site pairs tests the
-   whole pipeline before it is widened.
+* To run the trained model on your own system, :doc:`running`.
+* To pretrain a model from collected runs, :doc:`cb_pretraining`;
+  ``examples/pretrain_with_filtering.sh`` runs it on a full collection.
+* To train or refine the model online over many systems, :doc:`workflow`.

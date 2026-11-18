@@ -96,16 +96,17 @@ variables set the output directory, exclusions and the main options, and the hea
 the script lists them. The learning rate follows a cosine schedule down to ``lr / 100``
 over ``--epochs``, the most epochs a run trains.
 
-**Model selection.** Every run of ``--val-fraction`` (default 0.05) of the combo
-directories is held out as a validation set, so a combo's repeated runs are never split
-between training and validation. Each epoch logs a table of the loss of each bias head
-(linear, quadratic, skew, end) on the training and validation runs. The four heads share
-no weights, so each keeps its own best epoch, the one with its lowest validation loss
-(its training loss with ``--val-fraction 0``). The training loss keeps falling as the
-model fits its own data, so it cannot show when a head stops improving on runs it has not
-seen. ``best_policy.pt`` joins the four heads' best weights and records each head's
-epoch. Training stops once no head has improved for
-``--patience`` epochs. Each head's gradient is clipped separately, so one head's large
+**Model selection.** Each epoch logs a table of the loss of each bias head (linear,
+quadratic, skew, end), averaged over the training runs. The four heads share no weights,
+so each keeps its own best epoch, the one with its lowest loss. ``best_policy.pt`` joins
+the four heads' best weights and records each head's epoch. Training stops once no head
+has improved for ``--patience`` epochs. ``--val-fraction F`` instead holds out every run
+of a fraction F of the combo directories (a combo's repeated runs are never split between
+training and validation), logs their loss beside the training loss and selects each
+head's epoch on it. A few percent of the combos is a small and uneven sample of the
+systems, though, and its loss swings from epoch to epoch while the training loss of
+every head still falls, so the default (0) trains on every run and selects on the
+training loss. Each head's gradient is clipped separately, so one head's large
 step does not shrink the others'.
 
 The output directory holds:

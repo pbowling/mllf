@@ -1,0 +1,259 @@
+Running on Your System
+======================
+
+This page takes a new system from prepared fragment files to production biases with the
+trained model. The model proposes biases for every pair of substituents, each simulation
+corrects those proposals, and the run ends when every substituent group you will simulate
+in production samples all of its endpoints. :doc:`examples` runs the same pipeline on a
+small system end to end, and :doc:`cb_setup` explains how the corrections work.
+
+What You Need
+-------------
+
+* ``mllf`` installed, CHARMM with pyCHARMM, and a Slurm cluster (:doc:`installation`).
+* **The trained model** (below).
+* **The system**, prepared for MSLD: fragment files for every substituent
+  (``site{N}_sub{M}_pres.rtf`` and ``site{N}_sub{M}_frag.pdb``), the core (``core.rtf``,
+  ``core.pdb``) and a simulation script, ``msld_flat.py``. ``msld-py-prep``
+  (https://github.com/Vilseck-Lab/msld-py-prep) writes these files, and
+  ``examples/minimal/14benz/`` is a complete example (:doc:`file_handling`).
+
+Getting the Model
+~~~~~~~~~~~~~~~~~
+
+The trained model is on Hugging Face. Download the checkpoint and its metadata into one
+directory:
+
+.. code-block:: bash
+
+   pip install huggingface_hub
+   hf download <model-repo> best_policy_bayesian.pt pretrain_metadata.json \
+       --local-dir models/mllf
+
+``pretrain_metadata.json`` records the inputs the model was trained on. The run checks
+your config against it, so keep the two files together and leave the ``unimol:`` settings
+at their defaults, which are the model's.
+
+Preparing the System
+--------------------
+
+Put the fragment files in ``prep/`` and ``msld_flat.py`` beside it. For each simulation,
+``mllf`` copies the files of that run's substituents, renumbers them, writes the proposed
+biases to ``variables.py``, and runs::
+
+   python3 msld_flat.py --vars-file variables.py --out-dir <run directory>
+
+The script must therefore read its biases from ``--vars-file``, write its outputs (the λ
+trajectory and the CHARMM output) under ``--out-dir``, and set its run length in two
+lines, ``esteps = ...`` (equilibration) and ``nsteps = ...`` (production). ``mllf`` edits
+only these two lines, and only in its copies. ``examples/minimal/14benz/msld_flat.py``
+meets these requirements and reads the CHARMM36 parameter files from ``CHARMM_TOPPAR``.
+
+**Name the phase.** The model distinguishes vacuum, solvent and protein from the name of
+the system's output directory (``out_dir``): ``vac``, ``vacuum`` or ``gas`` as a
+``_``-separated word means vacuum, ``prot`` anywhere in the name means protein, and any
+other name means solvent. Name the directories, for example, ``ligand_vac``,
+``ligand_solv`` and ``ligand_prot``.
+
+Choosing the Groups
+~~~~~~~~~~~~~~~~~~~
+
+A *group* is a set of substituents simulated together in one production run, and the run
+works toward biases for each group. Groups are written as ``{site: [substituents]}``,
+with the first substituent at each site as the site's reference:
+
+.. code-block:: yaml
+
+   combo_sets:
+     groups: [{1: [1, 2, 3, 4, 5], 2: [1, 2, 3]},     # one group, two sites
+              {1: [1, 6, 7, 8]}]                     # another, site 1 only
+     ref_pairs: {pairs_of: groups, reference_only: true}
+     no_pairs: []
+
+A site with a single substituent in a group is held fixed rather than perturbed. A
+large site is often split into several groups that share a reference. ``ref_pairs``
+lists each group's reference against its other substituents, which the reports use, and
+``no_pairs`` is the empty pair pool of a groups-only stage.
+
+The Configuration
+-----------------
+
+One configuration describes the systems, the model and the stage. This one runs the
+model on one system with its corrections kept to that system's pairs:
+
+.. code-block:: yaml
+
+   mode: deploy
+   deploy:
+     model_path: models/mllf/best_policy_bayesian.pt
+     update_shared_model: false        # learn per-pair corrections only (below)
+
+   systems:
+     - name: ligand_solv
+       input_dir: systems/ligand_solv  # prep/ and msld_flat.py
+       out_dir: runs/ligand_solv/      # its name sets the phase (solvent here)
+       solvent_state: solv
+       include_patterns: [msld_flat.py]
+       combo_sets:
+         groups: [{1: [1, 2, 3, 4, 5], 2: [1, 2, 3]}]
+         ref_pairs: {pairs_of: groups, reference_only: true}
+         no_pairs: []
+       export_combo_set: groups        # write production biases per group
+
+   curriculum:
+     enabled: true
+     per_system: true
+     stages:
+       - name: groups_only
+         combo_set: no_pairs
+         reference_set: ref_pairs
+         group_set: groups
+         group_ready_fraction: 0.0     # every group runs from the first epoch
+         group_min_resolved_per_site: 0
+         epochs: 20                    # the most epochs before the run stops
+         advance:
+           type: groups_done
+           min_population_ratio: 0.0
+           min_site_transitions: 0
+           production: {min_end_share: 0.02, min_visits_per_ns: 2.0}
+
+   bandit:
+     algorithm: hindsight
+   reward:
+     barrier_target: 2.0               # kcal/mol, the midpoint barrier biases aim for
+
+   unimol:
+     cache_dir: runs/embeddings_cache  # the substituents' embeddings, reused on reruns
+   output:
+     base_dir: runs/checkpoints        # logs, state and the exported biases
+   slurm:                              # one job per simulation (Launching Simulations)
+     partition: gpu
+     gres: gpu:1
+     time: '02:00:00'
+     module: charmm/charmm/c51a1
+
+Run it from a node that can submit jobs; the driver itself needs no GPU:
+
+.. code-block:: bash
+
+   sbatch --time=2-00:00:00 --wrap "mllf train ligand.yaml"
+   tail -f runs/checkpoints/epoch_summary.log
+
+Several systems (for example the vacuum, solvent and protein legs of one ligand series)
+can go in one ``systems:`` list. Each moves through the stage on its own and finishes
+when its own groups pass.
+
+What Happens in an Epoch
+------------------------
+
+Each epoch runs every group that has not yet passed, all at once, one Slurm job each.
+
+1. **Propose.** For each group, the model predicts the four bias coefficients (linear b,
+   quadratic c, skew x and end s) of every pair at each site, adds the pair's correction
+   learned so far, and draws the proposal from its uncertainty, so a pair it is unsure
+   about is explored more widely.
+2. **Simulate.** The proposal is written to ``variables.py`` and the group runs at the full
+   length of ``msld_flat.py``.
+3. **Read the trajectory.** How often each substituent is visited, how often λ crosses
+   between substituents, and the shape of the λ profile between each pair show which
+   biases were off and in which direction.
+4. **Correct.** Each pair's coefficients get a target, the biases the run shows it should
+   have used, and the pair's correction moves toward it, weighted by how well the run
+   measured it. In a group, end terms from several partners can stack at one endpoint
+   and hold it off; the run detects this and lowers those terms for that group.
+5. **Test the group.** A group passes when, in a single run, every substituent spends
+   at least ``min_end_share / n`` of the frames at its endpoint (λ ≥ 0.99; n is the
+   number of substituents at its site) and enters it at least ``min_visits_per_ns`` times
+   per ns. This is what production free-energy analysis needs: every endpoint sampled.
+   A group that passes stops running.
+
+The system finishes when all of its groups have passed, or after ``epochs`` epochs, in
+which case the groups that never passed are exported with the best biases found and
+labelled unconverged.
+
+Settings You Choose
+-------------------
+
+Most settings have defaults chosen for this design and can be left out. These are the
+ones that depend on your system and cluster.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 32 68
+
+   * - Setting
+     - What it means for you
+   * - ``systems[].combo_sets.groups``
+     - The substituent groups you will simulate in production.
+   * - ``systems[].out_dir``
+     - Where the simulations go; its name sets the phase.
+   * - ``stages[].epochs``
+     - The most epochs before the run stops. Each epoch costs one full-length run per
+       unfinished group.
+   * - ``advance.production``
+     - How strictly a group must sample its endpoints. ``min_end_share: 0.02`` asks 1%
+       of the frames of each substituent at a site of two and 0.4% at a site of five,
+       which is enough for free-energy estimates; raise it for more sampling per
+       endpoint.
+   * - ``deploy.update_shared_model``
+     - Whether your runs also update the model itself (below).
+   * - ``reward.barrier_target``
+     - The barrier between substituents that the quadratic biases aim for (2.0 kcal/mol).
+   * - ``stages[].group_max_failures``, ``group_reopen_set``, ``group_reopen_hold``
+     - Optional: after this many failed runs, a group also runs short simulations of its
+       reference pairs, alongside it or before its next run (:ref:`Stage Designs`).
+   * - ``slurm``
+     - How each simulation is submitted (:ref:`Launching Simulations`).
+   * - ``max_concurrent_jobs``
+     - The most simulations queued at once (default 10).
+   * - ``archive``
+     - Pack each system's simulation directories into one file when it finishes
+       (:ref:`Archiving Combinations`).
+
+Learning Only Your Pairs, or the Model Too
+------------------------------------------
+
+With ``update_shared_model: false`` (the default), your runs correct each pair of your
+system and leave the model unchanged. Results then depend only on your system's runs,
+and the model you downloaded stays the one you started from. This is the right choice in
+most cases.
+
+With ``update_shared_model: true``, the corrections also train the model, so what one
+group learns improves the first proposal for the system's other groups and for later
+systems. This helps most for a large series in which many groups share chemistry. A shared
+update replays the pretraining data alongside your runs, so that the model does not
+forget what it knew. Download the replay set published with the model and point
+``bandit.regression.replay_cache`` at it, or set ``bandit.regression.replay_weight: 0``
+to train on your runs alone, which risks moving the model away from other chemistry.
+
+Following a Run
+---------------
+
+* ``<output.base_dir>/epoch_summary.log`` has one block per epoch: groups run and
+  passed, and each system's progress.
+* ``training.log`` in the same directory has every message, including the per-group
+  detail.
+* ``mllf cost <output.base_dir>`` reports the simulated nanoseconds so far, per system.
+* ``mllf analyze online CONFIG`` writes figures of the run's progress (:doc:`analysis`).
+
+A run stopped by its time limit continues from its last completed epoch when started
+again with the same command (:ref:`Checkpointing and Resume`).
+
+Results
+-------
+
+Each finished system's biases are written to
+``<output.base_dir>/final_biases/<system>/<group>/variables.py``, one per group: the
+model's prediction plus each pair's learned correction, without sampling. A
+``CONFIDENCE.txt`` beside it records whether the group passed, the run that passed, and
+how well each of its pairs was measured. The passing run's own biases, the exact values
+shown to sample, are in that run's directory (``variables.py`` under the group's
+``out_dir``). A group that never passed is named ``<group>_unconverged``; its biases are
+the best found but have not been shown to sample, so check them before production.
+
+Couplings between substituents at different sites are not predicted and are written as
+0, so the biases are complete for groups that perturb one site and a starting point for
+multi-site groups.
+
+``mllf production`` then runs replicas of each group with these biases fixed and
+estimates the free energies (:doc:`production`).

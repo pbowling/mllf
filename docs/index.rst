@@ -20,28 +20,32 @@ Where to start
 --------------
 
 * New to MSLD biases: :doc:`background`.
-* Running something: :doc:`installation`, then :doc:`examples`.
-* Configuring online training: :doc:`workflow`.
-* How the model learns: :doc:`cb_setup`, :doc:`cb_pretraining` and
-  :doc:`unimol_representation`.
-* Figures and reports of a model or a run: :doc:`analysis`.
+* Running the trained model on your system: :doc:`installation`, then :doc:`running`.
+* Checking an installation end to end: :doc:`examples`.
 * Production runs and their free energies: :doc:`production`.
-* Input and output formats: :doc:`file_handling`.
+* How the model learns, and training it yourself: :doc:`cb_setup`, :doc:`workflow` and
+  :doc:`cb_pretraining`.
 
 .. toctree::
    :maxdepth: 2
-   :caption: Contents:
+   :caption: Using mllf
 
    background
    installation
-   cli
+   running
+   production
    examples
-   workflow
+   analysis
+   cli
+   file_handling
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Developing the model
+
    cb_setup
+   workflow
    cb_pretraining
    unimol_representation
-   analysis
-   production
-   file_handling
-   references
    api
+   references
