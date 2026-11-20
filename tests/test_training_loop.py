@@ -145,6 +145,31 @@ def test_run_training_per_system_stages(tmp_path, fake_cluster):
     assert 'Bayesian head update' in log_text and 'Submitted 1/' in log_text
 
 
+def test_stage_with_nothing_left_to_run_moves_on(tmp_path, fake_cluster):
+    """Every pair retired without resolving and no group ready: the system
+    moves to its next stage (pool_empty) instead of an empty epoch aborting."""
+    sys_a, _ = make_system(tmp_path, 'sysA', [(1, [1, 2, 3])])
+    sys_a['combo_sets'] = {'groups': [{1: [1, 2, 3]}], 'refpairs': {'pairs_of': 'groups'}}
+    sys_a['export_combo_set'] = 'groups'
+    cfg = _hindsight(_config(tmp_path, [sys_a], validation_per_system=0))
+    cfg['curriculum'] = {
+        'enabled': True, 'per_system': True, 'max_train_combos_per_stage': 10,
+        'stages': [
+            {'name': 'pairs', 'epochs': 5, 'combo_set': 'refpairs', 'reference_set': 'refpairs',
+             'retire_after_epochs': 1, 'run_steps': {'equil': 100, 'prod': 400},
+             'advance': {'type': 'pairs_resolved', 'fraction': 1.0, 'successes': 99}},
+            {'name': 'groups', 'epochs': 1, 'combo_set': 'refpairs', 'group_set': 'groups',
+             'reference_set': 'refpairs', 'group_ready_fraction': 0.0,
+             'advance': {'type': 'groups_done'}}]}
+    torch.manual_seed(0)
+    run_training(_write_config(tmp_path, cfg))
+
+    hist = json.loads((tmp_path / 'ck' / 'system_stages.json').read_text())['sysA']['history']
+    assert hist[0]['stage'] == 'pairs' and hist[0]['reason'] == 'pool_empty'
+    assert hist[0]['epochs'] < 5
+    assert 'nothing left to run in stage pairs' in (tmp_path / 'ck' / 'training.log').read_text()
+
+
 def test_run_training_resumes_and_finishes_with_no_epochs_left(tmp_path, fake_cluster):
     sys_a, _ = make_system(tmp_path, 'sysA', [(1, [1, 2, 3])])
     cfg = _config(tmp_path, [sys_a], validation_per_system=0)

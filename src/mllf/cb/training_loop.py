@@ -681,6 +681,21 @@ def plan_per_system(run: TrainingRun, epoch: int) -> EpochPlan | None:
     if plan.ready_groups:
         run.active_train_combos = run.active_train_combos + plan.ready_groups
         log.info(f"  Ready groups in the pool: {len(plan.ready_groups)}")
+    # A system whose stage has nothing left to run (every pair resolved or
+    # retired, no group ready) moves on rather than idling to the stage's
+    # epoch limit; with every system stalled the epoch would be empty.
+    running = {run.system_of(c) for c in run.active_train_combos}
+    stalled = [sn for sn in plan.active_systems if sn not in running]
+    for sn in stalled:
+        st = run.stage_state[sn]
+        name = run.stages[st['stage']]['name']
+        nxt = system_stages.advance(st, run.stages, sn, epoch, 'pool_empty')
+        log.info(f"  [STAGE] {sn}: nothing left to run in stage {name} -> "
+                 f"{'done' if nxt is None else run.stages[nxt]['name']} (pool_empty)")
+        if nxt is None:
+            export_final(run, sn)
+    if stalled:
+        return plan_per_system(run, epoch)
     return plan
 
 
