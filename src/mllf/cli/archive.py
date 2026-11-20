@@ -13,6 +13,7 @@ EPILOG = ('Settings default to the config\'s archive: block, or <output.base_dir
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the ``mllf archive`` arguments to ``parser``."""
     parser.add_argument('config', help='workflow YAML (systems and output.base_dir)')
     parser.add_argument('--systems', nargs='*', default=None,
                         help='system names (default: every system in the config)')
@@ -24,6 +25,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
+    """Run ``mllf archive`` with the parsed ``args``."""
     import yaml
 
     from mllf.file_handling.archive import archive_config, archive_systems
@@ -46,6 +48,7 @@ def run(args: argparse.Namespace) -> int:
 
 
 def main(argv=None):
+    """Parse ``argv`` (default: the command line) and run ``mllf archive``."""
     from mllf.cli.common import run_command
     parser = argparse.ArgumentParser(description=DESCRIPTION, epilog=EPILOG,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)

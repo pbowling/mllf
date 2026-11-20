@@ -11,7 +11,6 @@ import logging
 import re
 import warnings
 from pathlib import Path
-from typing import Dict, Optional
 
 import numpy as np
 import torch
@@ -28,8 +27,8 @@ from mllf.file_handling.read_rtf import parse_rtf_dir
 log = logging.getLogger(__name__)
 
 
-def build_graph_and_data(combo_dir: str, system_config: Dict,
-                         global_config: Dict, device: str = 'cpu'):
+def build_graph_and_data(combo_dir: str, system_config: dict,
+                         global_config: dict, device: str = 'cpu'):
     """Build graph and compute Uni-Mol embeddings for the ligand system.
 
     Constructs the full ligand (core + substituent + ref subs + environment)
@@ -64,7 +63,7 @@ def build_graph_and_data(combo_dir: str, system_config: Dict,
     # training combos) hits the cache instead of recomputing, and the cache
     # survives process restarts.
     unimol_cfg = global_config.get('unimol', {})
-    embed_cache_dir: Optional[Path] = None
+    embed_cache_dir: Path | None = None
     if unimol_cfg.get('cache_embeddings', False):
         _cd = unimol_cfg.get('cache_dir')
         embed_cache_dir = Path(_cd) if _cd else Path(
@@ -200,7 +199,8 @@ def build_graph_and_data(combo_dir: str, system_config: Dict,
                 unimol_embeddings.append(sub_emb)
             except Exception as e:
                 warnings.warn(
-                    f"Failed to compute dual Uni-Mol embedding for {Path(sub_pdb_path).name}: {e}")
+                    f"Failed to compute dual Uni-Mol embedding for {Path(sub_pdb_path).name}: {e}",
+                    stacklevel=2)
                 # Create a zero embedding as fallback
                 unimol_embeddings.append(np.zeros((1, node_width(env_input)), dtype=np.float32))
 

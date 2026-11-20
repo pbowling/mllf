@@ -25,7 +25,7 @@ runs, the full test otherwise). Lines with nothing to report are left out.
 ``parse_epoch_block`` reads a block back for the analysis scripts.
 """
 import re
-from typing import Dict, List, Optional, Sequence, Tuple
+from collections.abc import Sequence
 
 
 # stage-change reasons (system_stages.advance) in words, and back
@@ -45,17 +45,17 @@ def _num(x, fmt='{:.2f}') -> str:
     return 'n/a' if x is None else fmt.format(x)
 
 
-def format_epoch_block(epoch: int, runs: Dict[str, int], failed: Sequence[str] = (),
-                       pair_short: Optional[Dict] = None, pair_full: Optional[Dict] = None,
+def format_epoch_block(epoch: int, runs: dict[str, int], failed: Sequence[str] = (),
+                       pair_short: dict | None = None, pair_full: dict | None = None,
                        groups_run: int = 0, groups_passed: Sequence[str] = (),
-                       groups_reopened: Sequence[Tuple[str, int]] = (),
-                       groups_paired: Sequence[Tuple[str, int]] = (),
+                       groups_reopened: Sequence[tuple[str, int]] = (),
+                       groups_paired: Sequence[tuple[str, int]] = (),
                        groups_holdoff: Sequence[str] = (), groups_corrected: Sequence[str] = (),
-                       validation: Optional[Dict] = None, gate: Optional[str] = None,
-                       regression: Optional[Dict] = None, hindsight: Optional[Dict] = None,
-                       systems: Sequence[Dict] = (), stage_changes: Sequence[Dict] = (),
-                       ns_train: Optional[float] = None,
-                       ns_validation: Optional[float] = None) -> str:
+                       validation: dict | None = None, gate: str | None = None,
+                       regression: dict | None = None, hindsight: dict | None = None,
+                       systems: Sequence[dict] = (), stage_changes: Sequence[dict] = (),
+                       ns_train: float | None = None,
+                       ns_validation: float | None = None) -> str:
     """The epoch's block (see the module docstring).
 
     runs: {'groups', 'reference', 'reversed', 'other'} combos run this epoch
@@ -158,14 +158,14 @@ def _float(v: str) -> float:
     return float('nan') if v in ('n/a', 'nan') else float(v)
 
 
-def parse_epoch_block(block: str) -> Dict:
+def parse_epoch_block(block: str) -> dict:
     """What ``format_epoch_block`` wrote (the text after the header line):
     {'short': (good, total), 'full': ..., 'validation': (good, total),
     'gate': 'restored' | 'best' | 'accepted' | None, 'regression': (online
     before, after, replay before, after), 'median_step': {head: value},
     'systems': [row dicts], 'changes': {system: (next, reason)}}; keys
     without a line are missing."""
-    out: Dict = {}
+    out: dict = {}
     m = _GOOD_RE.search(block)
     if m:
         for lab, n, d in _GOOD_PART_RE.findall(m.group(1)):
@@ -183,7 +183,7 @@ def parse_epoch_block(block: str) -> Dict:
     if m:
         head = {'b': 'linear', 'c': 'quadratic', 'skew': 'skew', 'end': 'end'}
         out['median_step'] = {head[k]: _float(v) for k, v in _STEP_PART_RE.findall(m.group(1))}
-    rows: List[Dict] = []
+    rows: list[dict] = []
     for r in _ROW_RE.finditer(block):
         if r.group(1) == 'System':
             continue

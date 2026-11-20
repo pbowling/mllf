@@ -3,11 +3,10 @@
 The deterministic policy predicts action means and standard deviations. The
 Uni-Mol policy can instead use Bayesian readouts for Thompson sampling.
 """
-from typing import Dict, List, Optional
 
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
+import torch.nn.functional as F  # noqa: N812  (the PyTorch convention)
 
 from mllf.cb.bayesian_head import BayesianLinearHead
 
@@ -99,7 +98,7 @@ class EdgeValueMLP(nn.Module):
         ])
 
     def forward_features(self, x: torch.Tensor,
-                         edge_type: Optional[torch.Tensor] = None) -> torch.Tensor:
+                         edge_type: torch.Tensor | None = None) -> torch.Tensor:
         """Return per-bias-type trunk features, routed or not.
 
         Args:
@@ -135,7 +134,7 @@ class EdgeValueMLP(nn.Module):
         return out
 
     def forward(self, x: torch.Tensor,
-                edge_type: Optional[torch.Tensor] = None) -> torch.Tensor:
+                edge_type: torch.Tensor | None = None) -> torch.Tensor:
         """Run independent MLPs and return concatenated mean/log_std output.
 
         Args:
@@ -209,7 +208,7 @@ UNIMOL_DEFAULTS = {
 }
 
 
-def unimol_options(config: Optional[Dict]) -> Dict:
+def unimol_options(config: dict | None) -> dict:
     """A config's unimol: block with ``UNIMOL_DEFAULTS`` filled in."""
     out = dict(UNIMOL_DEFAULTS)
     out.update((config or {}).get('unimol') or {})
@@ -227,7 +226,7 @@ def unimol_options(config: Optional[Dict]) -> Dict:
 SITE_SIZE_SLOT = 512 + PHASE_DIM
 
 
-def site_size_values(nsubs_per_site) -> List[float]:
+def site_size_values(nsubs_per_site) -> list[float]:
     """Per-node 1 / (n - 1) for the n substituents at the node's site."""
     return [1.0 / max(int(n) - 1, 1) for n in nsubs_per_site for _ in range(int(n))]
 
@@ -244,7 +243,7 @@ def fill_site_size(node_emb: torch.Tensor, nsubs_per_site) -> torch.Tensor:
     return node_emb
 
 
-def env_input_from_state(state_dict: Dict) -> str:
+def env_input_from_state(state_dict: dict) -> str:
     """Which env_input a saved UnimolPolicy was built with, from the input width
     of its first layer: 514 / 515 'phase', 1026 / 1027 'phase_ligmean' (the +1
     is site_size_input), otherwise 'dual'."""
@@ -256,7 +255,7 @@ def env_input_from_state(state_dict: Dict) -> str:
     return 'dual'
 
 
-def site_size_from_state(state_dict: Dict) -> bool:
+def site_size_from_state(state_dict: dict) -> bool:
     """Whether a saved UnimolPolicy was built with site_size_input (input width
     515 or 1027)."""
     for k, v in state_dict.items():
@@ -465,7 +464,7 @@ class UnimolPolicy(nn.Module):
 
     def _forward_edges(self, unimol_embeddings: torch.Tensor,
                        edge_index: torch.LongTensor,
-                       edge_type: Optional[torch.Tensor] = None):
+                       edge_type: torch.Tensor | None = None):
         """Compute (mean, log_std) tensors for all edges.
 
         Args:
@@ -521,7 +520,7 @@ class UnimolPolicy(nn.Module):
 
     def forward_features(self, unimol_embeddings: torch.Tensor,
                          edge_index: torch.LongTensor,
-                         edge_type: Optional[torch.Tensor] = None) -> torch.Tensor:
+                         edge_type: torch.Tensor | None = None) -> torch.Tensor:
         """Return per-edge trunk features ``z = phi(x)``, routed or not.
 
         Args:
@@ -576,7 +575,7 @@ class UnimolPolicy(nn.Module):
 
     def predict_uncertainty(self, unimol_embeddings: torch.Tensor,
                             edge_index: torch.LongTensor,
-                            edge_type: Optional[torch.Tensor] = None) -> tuple:
+                            edge_type: torch.Tensor | None = None) -> tuple:
         """Posterior predictive mean/variance for every edge's bias head(s).
 
         Used for uncertainty-driven combo selection: average/max predictive
@@ -629,7 +628,7 @@ class UnimolPolicy(nn.Module):
 
     def get_actions_thompson(self, unimol_embeddings: torch.Tensor,
                              edge_index: torch.LongTensor,
-                             edge_type: Optional[torch.Tensor] = None,
+                             edge_type: torch.Tensor | None = None,
                              deterministic: bool = False,
                              exploration_scale: float = 1.0) -> tuple:
         """Sample actions via Thompson sampling from each bias head's posterior.
@@ -705,9 +704,9 @@ class UnimolPolicy(nn.Module):
 
     def update_bayesian_posteriors(self, unimol_embeddings: torch.Tensor,
                                    edge_index: torch.LongTensor,
-                                   edge_type: Optional[torch.Tensor],
+                                   edge_type: torch.Tensor | None,
                                    targets: torch.Tensor,
-                                   weights: Optional[torch.Tensor] = None) -> None:
+                                   weights: torch.Tensor | None = None) -> None:
         """Fold observed ``(z, target)`` pairs into each bias head's posterior.
 
         No gradient, no optimizer; this is the closed-form replacement for
@@ -747,7 +746,7 @@ class UnimolPolicy(nn.Module):
         if targets.dim() == 1:
             targets = targets.unsqueeze(-1).expand(-1, D)
 
-        def _weights_for_dim(d: int) -> Optional[torch.Tensor]:
+        def _weights_for_dim(d: int) -> torch.Tensor | None:
             if weights is None:
                 return None
             return weights if weights.dim() == 1 else weights[:, d]
@@ -773,7 +772,7 @@ class UnimolPolicy(nn.Module):
 
     def get_actions(self, unimol_embeddings: torch.Tensor,
                     edge_index: torch.LongTensor,
-                    edge_type: Optional[torch.Tensor] = None,
+                    edge_type: torch.Tensor | None = None,
                     deterministic: bool = False):
         """Sample actions and log-probabilities for every directed edge.
 
@@ -814,8 +813,8 @@ class UnimolPolicy(nn.Module):
 
     def evaluate_logp(self, unimol_embeddings: torch.Tensor,
                       edge_index: torch.LongTensor,
-                      edge_type: Optional[torch.Tensor] = None,
-                      saved_actions: Optional[torch.Tensor] = None):
+                      edge_type: torch.Tensor | None = None,
+                      saved_actions: torch.Tensor | None = None):
         """Evaluate log-probability of saved actions.
 
         Args:

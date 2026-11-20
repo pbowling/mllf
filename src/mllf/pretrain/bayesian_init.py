@@ -2,7 +2,6 @@
 behavior-cloned deterministic policy.
 """
 import logging
-from typing import List, Optional
 
 import numpy as np
 import torch
@@ -16,8 +15,8 @@ log = logging.getLogger(__name__)
 # Bayesian heads with Thompson sampling: Bayesian head warm-start
 
 def _compute_physical_residual_variance(
-    policy_det, graph_cache: List, device, max_runs: int = 200,
-    weights_cache: Optional[List] = None,
+    policy_det, graph_cache: list, device, max_runs: int = 200,
+    weights_cache: list | None = None,
 ) -> tuple:
     """Physical-unit ``(target - mean)`` residuals per bias type, from BC data.
 
@@ -68,14 +67,15 @@ def _compute_physical_residual_variance(
                     col = resid[:, d] if keep is None else resid[keep[:, d], d]
                     residuals[d].extend(col.tolist())
                 n_used += 1
-            except Exception:
+            except Exception as err:
+                log.debug(f"Skipped run {run_idx} in the residual pass: {err}")
                 continue
     return residuals, n_used
 
 
 def _compute_typical_z_norm_sq(
-    policy_det, graph_cache: List, device, max_runs: int = 200,
-) -> List[float]:
+    policy_det, graph_cache: list, device, max_runs: int = 200,
+) -> list[float]:
     """Estimate ``E[||z||^2]`` per bias type from real BC-pretraining edge features.
 
     ``z`` is each trunk's feature vector (see ``UnimolPolicy.forward_features``)
@@ -113,19 +113,20 @@ def _compute_typical_z_norm_sq(
                     sums[d] += float(z.pow(2).sum(dim=-1).sum())
                     counts[d] += z.shape[0]
                 n_used += 1
-            except Exception:
+            except Exception as err:
+                log.debug(f"Skipped a run in the feature-scale pass: {err}")
                 continue
     return [sums[d] / max(counts[d], 1) for d in range(4)]
 
 
 def estimate_reward_noise_variance(
     policy_det,
-    graph_cache: List,
+    graph_cache: list,
     device,
     max_runs: int = 200,
     floor: float = 0.05,
-    weights_cache: Optional[List] = None,
-) -> List[float]:
+    weights_cache: list | None = None,
+) -> list[float]:
     """Estimate per-bias-type observation noise variance from BC residuals.
 
     Runs the trained deterministic policy's forward pass over a sample of
@@ -181,9 +182,9 @@ def estimate_reward_noise_variance(
 
 def initialize_bayesian_heads_from_pretrained(
     policy_det, bayesian_prior_precision: float = 1.0,
-    graph_cache: Optional[List] = None, device=None,
+    graph_cache: list | None = None, device=None,
     exploration_fraction: float = 0.3,
-    weights_cache: Optional[List] = None,
+    weights_cache: list | None = None,
 ):
     """Build a ``use_bayesian_heads=True`` sibling of a trained deterministic policy.
 

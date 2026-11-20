@@ -4,7 +4,6 @@ import logging
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
 
 import torch
 import torch.nn as nn
@@ -94,21 +93,21 @@ def _edge_confidence(pairwise_weights_cache, run_idx, logp_per, device, data_hyg
 def pretrain_epoch(
     policy: nn.Module,
     optimizer: optim.Optimizer,
-    runs: List[Dict],
-    reward_config: Dict,
+    runs: list[dict],
+    reward_config: dict,
     device: torch.device,
-    graph_cache: Optional[List] = None,
-    groups: Optional[Dict] = None,
+    graph_cache: list | None = None,
+    groups: dict | None = None,
     reward_weighted: bool = False,
     awr_temperature: float = 0.5,
-    pairwise_weights_cache: Optional[List] = None,
-    unimol_config: Optional[Dict] = None,
-    consensus_dict: Optional[Dict[str, Optional[set]]] = None,
-    pair_advantage_cache: Optional[List] = None,
-    system_emphasis: Optional[Dict[str, float]] = None,
+    pairwise_weights_cache: list | None = None,
+    unimol_config: dict | None = None,
+    consensus_dict: dict[str, set | None] | None = None,
+    pair_advantage_cache: list | None = None,
+    system_emphasis: dict[str, float] | None = None,
     data_hygiene: bool = False,
     train: bool = True,
-) -> Dict[str, float]:
+) -> dict[str, float]:
     """Run one behavior cloning AWR epoch for UnimolPolicy with optional pairwise weighting.
 
     ``train=False`` scores the runs of ``groups`` with the same loss and takes
@@ -202,7 +201,7 @@ def pretrain_epoch(
 
     if groups is not None and graph_cache is not None:
         # Per-group gradient accumulation (one step per unique Uni-Mol embedding set)
-        for group_key, group_indices in groups.items():
+        for _group_key, group_indices in groups.items():
             valid = [
                 (i, norm_weights[i] if norm_weights is not None else 1.0)
                 for i in group_indices
@@ -395,7 +394,7 @@ RELATION_NAMES = ['linear_ij', 'linear_ji', 'quadratic_ij', 'quadratic_ji',
                   'skew_ij', 'skew_ji', 'end_ij', 'end_ji']
 
 
-def build_policy(config: Dict, unimol: UnimolSettings, device) -> UnimolPolicy:
+def build_policy(config: dict, unimol: UnimolSettings, device) -> UnimolPolicy:
     """The deterministic UnimolPolicy described by ``training.unimol`` and ``unimol``."""
     policy_config = config.get('training', {}).get('unimol', {})
     return UnimolPolicy(
@@ -442,9 +441,9 @@ class _Progress:
     improved for ``patience`` epochs."""
     start_epoch: int = 0
     last_epoch: int = 0
-    best_head_loss: List[float] = field(default_factory=lambda: [float('inf')] * len(HEADS))
-    best_head_epoch: List[int] = field(default_factory=lambda: [0] * len(HEADS))
-    best_head_state: List[Optional[Dict]] = field(default_factory=lambda: [None] * len(HEADS))
+    best_head_loss: list[float] = field(default_factory=lambda: [float('inf')] * len(HEADS))
+    best_head_epoch: list[int] = field(default_factory=lambda: [0] * len(HEADS))
+    best_head_state: list[dict | None] = field(default_factory=lambda: [None] * len(HEADS))
     epochs_without_improvement: int = 0
 
     @property
@@ -456,14 +455,14 @@ def _head_prefix(d: int) -> str:
     return f'edge_mlp.mlps.{d}.'
 
 
-def _head_state(policy, d: int) -> Dict:
+def _head_state(policy, d: int) -> dict:
     """Copy of head ``d``'s weights (the heads share none)."""
     pre = _head_prefix(d)
     return {k: v.detach().clone().cpu() for k, v in policy.state_dict().items()
             if k.startswith(pre)}
 
 
-def _joined_state(policy, progress: _Progress) -> Dict:
+def _joined_state(policy, progress: _Progress) -> dict:
     """The policy's state with each head's weights from its best epoch."""
     state = {k: v.detach().clone().cpu() for k, v in policy.state_dict().items()}
     for head in progress.best_head_state:
@@ -498,7 +497,7 @@ def _resume(path: Path, policy, optimizer, scheduler, output_dir: Path, device) 
     return progress
 
 
-def split_validation(runs: List[Dict], fraction: float, seed: int = 0) -> List[int]:
+def split_validation(runs: list[dict], fraction: float, seed: int = 0) -> list[int]:
     """Indices of the runs held out for validation: every run of a random
     ``fraction`` of the combo directories (seeded), so a held-out combo's
     repeated runs are not also trained on."""
@@ -517,8 +516,8 @@ def _fmt(values) -> str:
 
 def _train_epochs(policy, optimizer, scheduler, runs, inputs: RunInputs, weights_cache,
                   advantages, reward_weighted: bool, unimol: UnimolSettings,
-                  opts: PretrainOptions, reward_config: Dict, output_dir: Path, device,
-                  progress: _Progress, val_idx: Optional[List[int]] = None) -> None:
+                  opts: PretrainOptions, reward_config: dict, output_dir: Path, device,
+                  progress: _Progress, val_idx: list[int] | None = None) -> None:
     """The behavior-cloning epochs, at most ``opts.epochs``.
 
     Each epoch logs the loss of each bias head on the training runs and, with
@@ -603,13 +602,13 @@ def _train_epochs(policy, optimizer, scheduler, runs, inputs: RunInputs, weights
     log.info("best_policy.pt joins these heads' weights")
 
 
-def _write_validation_runs(output_dir: Path, runs: List[Dict], val_idx: List[int]) -> None:
+def _write_validation_runs(output_dir: Path, runs: list[dict], val_idx: list[int]) -> None:
     """validation_runs.json: the held-out runs (not trained on), for analyses."""
     (output_dir / 'validation_runs.json').write_text(json.dumps(
         {'runs': [str(runs[i]['run_dir']) for i in val_idx]}, indent=1))
 
 
-def _save_bayesian_siblings(policy, config: Dict, unimol: UnimolSettings,
+def _save_bayesian_siblings(policy, config: dict, unimol: UnimolSettings,
                             inputs: RunInputs, weights_cache, opts: PretrainOptions,
                             output_dir: Path, device, last_epoch: int) -> None:
     """final_policy_bayesian.pt (and best_policy_bayesian.pt): the trained
@@ -651,7 +650,7 @@ def _save_bayesian_siblings(policy, config: Dict, unimol: UnimolSettings,
         log.warning(f"  Warning: Bayesian-head post-pass failed: {e}")
 
 
-def _write_metadata(config: Dict, unimol: UnimolSettings, opts: PretrainOptions, n_runs: int,
+def _write_metadata(config: dict, unimol: UnimolSettings, opts: PretrainOptions, n_runs: int,
                     n_ok: int, best_loss: float, output_dir: Path, device) -> None:
     policy_config = config.get('training', {}).get('unimol', {})
     metadata = {
@@ -675,8 +674,8 @@ def _write_metadata(config: Dict, unimol: UnimolSettings, opts: PretrainOptions,
         json.dump(metadata, f, indent=2)
 
 
-def pretrain_with_runs(runs: List[Dict], output_dir: Path, config: Dict,
-                       options: Optional[PretrainOptions] = None, **kwargs) -> None:
+def pretrain_with_runs(runs: list[dict], output_dir: Path, config: dict,
+                       options: PretrainOptions | None = None, **kwargs) -> None:
     """Behavior-clone a UnimolPolicy on collected runs (``runs.load_pretraining_runs``).
 
     ``config`` is the pretraining YAML (``unimol``, ``training.unimol`` and

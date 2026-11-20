@@ -1,6 +1,19 @@
 [flake8]
 # PEP 8 allows a team to raise the limit to 99 characters.
 max-line-length = 99
+# Plugins: flake8-bugbear (B), flake8-docstrings (D), pep8-naming (N).
+docstring-convention = numpy
+# flake8-bugbear: Path objects are immutable, so Path('.') is a safe default.
+extend-immutable-calls = Path, pathlib.Path
+# D2xx and D4xx check docstring layout; the existing docstrings use a shorter
+# summary style, so only missing docstrings (D1xx) are enforced.
+extend-ignore = D2, D4
+# Names that follow the notation of the equations they implement: matrices
+# (D, E, F, K, L, M, X, Z), free energies (G), thermal energy (kT), reward
+# terms (R_*) and their weights (w_*), temperatures and populations (T, P).
+ignore-names =
+    D, E, F, G, J, K, L, M, N, P, R, S, T, X, Z, Xc, kT, allL, full_D, E_frames,
+    Lambda_reg, R_*, w_*, T_*, P_*
 exclude =
     .git,
     __pycache__,
@@ -14,5 +27,7 @@ exclude =
     # the figure style, kept identical to the author's bowling_style.py
     src/mllf/analysis/style.py
 per-file-ignores =
+    # Tests are named for the behavior they check; no docstrings needed.
+    tests/*: D
     # Fixture strings reproduce PDB records, whose trailing columns are blanks.
-    tests/test_pdb_reader.py: W291
+    tests/test_pdb_reader.py: D, W291

@@ -16,9 +16,9 @@ import sys
 import threading
 import time
 import warnings
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
 
 import torch
 
@@ -47,6 +47,7 @@ from mllf.cb.workflow_utils import (
 from mllf.file_handling.combo_sets import is_group_combo
 from mllf.file_handling.manifests import build_combo_dir_lookup, ensure_combo_dir_exists
 from mllf.file_handling.write_bias_coeff import write_variables_from_actions
+from mllf.log import console_shows
 from mllf.slurm import refresh_exclude
 
 
@@ -100,24 +101,24 @@ class EpochOptions:
     """
     update_policy: bool = True
     bc_mode: bool = False
-    bc_source_epoch: Optional[int] = None
-    replay_from_epoch: Optional[int] = None
+    bc_source_epoch: int | None = None
+    replay_from_epoch: int | None = None
     deterministic_actions: bool = False
     bc_auxiliary_weight: float = 0.0
-    ema_baseline: Optional[dict] = None
-    reserve_pool: Optional[List[str]] = None
+    ema_baseline: dict | None = None
+    reserve_pool: list[str] | None = None
     verbose: bool = False
-    bandit_state: Optional[dict] = None
-    baseline_net: Optional[torch.nn.Module] = None
-    baseline_optimizer: Optional[torch.optim.Optimizer] = None
-    system_to_idx: Optional[Dict[str, int]] = None
-    history_replay_cfg: Optional[Dict] = None
+    bandit_state: dict | None = None
+    baseline_net: torch.nn.Module | None = None
+    baseline_optimizer: torch.optim.Optimizer | None = None
+    system_to_idx: dict[str, int] | None = None
+    history_replay_cfg: dict | None = None
     update_shared: bool = True
-    stage_of_system: Optional[Dict[str, str]] = None
-    run_steps_fn: Optional[Callable[[str, str], Optional[Tuple[int, int]]]] = None
-    stage_cfg_of_system: Optional[Dict[str, Dict]] = None
-    explicit_combos: Optional[Dict[str, Dict]] = None
-    replay_cache: Dict[str, list] = field(default_factory=dict)
+    stage_of_system: dict[str, str] | None = None
+    run_steps_fn: Callable[[str, str], tuple[int, int] | None] | None = None
+    stage_cfg_of_system: dict[str, dict] | None = None
+    explicit_combos: dict[str, dict] | None = None
+    replay_cache: dict[str, list] = field(default_factory=dict)
 
 
 # small helpers
@@ -168,11 +169,11 @@ def save_graph_data_cache(epoch_dir: Path, data) -> None:
             'edge_type': (data.edge_type.detach().cpu()
                           if data.edge_type is not None else None),
         }, epoch_dir / 'graph_data.pt')
-    except Exception:
-        pass
+    except Exception as err:
+        log.debug(f"Graph cache not saved in {epoch_dir}: {err}")
 
 
-def load_graph_data_cache(epoch_dir: Path, device: str) -> Optional[CachedGraphData]:
+def load_graph_data_cache(epoch_dir: Path, device: str) -> CachedGraphData | None:
     """Load graph tensors saved by save_graph_data_cache, or None if absent."""
     cache_path = epoch_dir / 'graph_data.pt'
     if not cache_path.exists():
@@ -185,19 +186,20 @@ def load_graph_data_cache(epoch_dir: Path, device: str) -> Optional[CachedGraphD
             saved['edge_index'].to(device),
             edge_type.to(device) if edge_type is not None else None,
         )
-    except Exception:
+    except Exception as err:
+        log.debug(f"Graph cache {cache_path} unreadable, rebuilding: {err}")
         return None
 
 
-def msld_reward(epoch_dir, reward_cfg: Dict, verbose: bool) -> float:
+def msld_reward(epoch_dir, reward_cfg: dict, verbose: bool) -> float:
     """``compute_msld_reward_improved`` for a run directory with the config's reward weights."""
     return compute_msld_reward_improved(
         str(epoch_dir), **{k: reward_cfg.get(k, d) for k, d in REWARD_DEFAULTS.items()},
         suppress_warnings=not verbose)
 
 
-def results_record(reward: float, actions: torch.Tensor, logp, reward_cfg: Dict,
-                   metrics: Dict, run_id: str) -> Dict:
+def results_record(reward: float, actions: torch.Tensor, logp, reward_cfg: dict,
+                   metrics: dict, run_id: str) -> dict:
     """The ``epoch_results.pt`` record of one finished run."""
     return {'reward': reward, 'actions': actions.cpu(), 'logp': logp, 'reward_config': reward_cfg,
             **{k: metrics.get(k, d) for k, d in METRIC_FIELDS}, 'run_id': run_id}
@@ -209,7 +211,7 @@ class _Job:
     epoch_dir: Path
     job_id: str
     actions: torch.Tensor
-    logp: Optional[torch.Tensor]
+    logp: torch.Tensor | None
     retries: int = 0
 
 
@@ -218,8 +220,8 @@ class _Job:
 class EpochRun:
     """State shared by the phases of one ``train_epoch`` call."""
 
-    def __init__(self, policy, combos: List[str], combo_system_map: Dict[str, Dict], epoch: int,
-                 config: Dict, device: str, opts: EpochOptions):
+    def __init__(self, policy, combos: list[str], combo_system_map: dict[str, dict], epoch: int,
+                 config: dict, device: str, opts: EpochOptions):
         self.policy = policy
         self.combos = combos
         self.combo_system_map = combo_system_map
@@ -248,34 +250,37 @@ class EpochRun:
         # systems, and a run must not reuse another run's results.
         self.run_id = str(config.get('output', {}).get('base_dir', 'unknown'))
         self.bias_clip = config.get('training', {}).get('bias_clip', 1000.0)
-        self._templates: Dict[str, Optional[Dict[str, float]]] = {}
+        self._templates: dict[str, dict[str, float] | None] = {}
         self._map_lock = threading.Lock()
-        self.dir_lookup: Dict[str, Dict] = {}
+        self.dir_lookup: dict[str, dict] = {}
         # accumulated over the epoch
-        self.epoch_rewards: List[float] = []
-        self.deferred_updates: List[Tuple[Path, Path, float]] = []
-        self.permanently_failed: List[str] = []
-        self.failed_run_dirs: List[Tuple[str, str, bool]] = []   # cost ledger: failed runs
+        self.epoch_rewards: list[float] = []
+        self.deferred_updates: list[tuple[Path, Path, float]] = []
+        self.permanently_failed: list[str] = []
+        self.failed_run_dirs: list[tuple[str, str, bool]] = []   # cost ledger: failed runs
         # Lines for epoch_summary.log (written after the epoch's header) and
         # structured regression / hindsight numbers.
-        self.detail_lines: List[str] = []
-        self.epoch_info: Dict[str, Dict] = {}
+        self.detail_lines: list[str] = []
+        self.epoch_info: dict[str, dict] = {}
         self.epoch_loss = 0.0
 
     # -- per-system lookups -------------------------------------------------
-    def sys_cfg(self, combo_path) -> Dict:
+    def sys_cfg(self, combo_path) -> dict:
+        """The config entry of the combo's system ({} if unknown)."""
         return self.combo_system_map.get(str(combo_path), {})
 
     def sys_name(self, combo_path, default: str = 'unknown') -> str:
+        """Name of the combo's system, or ``default``."""
         return self.sys_cfg(combo_path).get('name', default)
 
-    def template(self, sys_cfg: Dict) -> Optional[Dict[str, float]]:
+    def template(self, sys_cfg: dict) -> dict[str, float] | None:
+        """The system's full run length (``template_steps``), read once per input dir."""
         idir = str(sys_cfg.get('input_dir', ''))
         if idir not in self._templates:
             self._templates[idir] = template_steps(idir) if idir else None
         return self._templates[idir]
 
-    def apply_run_length(self, combo_path, sys_cfg: Dict) -> None:
+    def apply_run_length(self, combo_path, sys_cfg: dict) -> None:
         """Write this run's length into the combo's msld_flat.py (no-op
         without run_steps_fn or a readable template)."""
         if self.opts.run_steps_fn is None:
@@ -287,10 +292,11 @@ class EpochRun:
         equil, prod = steps if steps else (tpl['equil'], tpl['prod'])
         set_msld_steps(Path(combo_path), equil, prod)
 
-    def stage_cfg(self, sys_name: str) -> Dict:
+    def stage_cfg(self, sys_name: str) -> dict:
+        """The stage settings of the system's current stage ({} without per-system stages)."""
         return (self.opts.stage_cfg_of_system or {}).get(sys_name) or {}
 
-    def short_test(self, sys_name: str) -> Tuple[int, float]:
+    def short_test(self, sys_name: str) -> tuple[int, float]:
         """(min transitions, min minority fraction) of the system's short-run
         success test (stage keys explore_min_transitions / explore_min_fraction)."""
         st = self.stage_cfg(sys_name)
@@ -378,7 +384,7 @@ class EpochRun:
         return actions, logp, lin_var
 
     # -- phase 1 ------------------------------------------------------------
-    def _recover(self, combo_path: Path, sys_cfg: Dict, epoch_dir: Path):
+    def _recover(self, combo_path: Path, sys_cfg: dict, epoch_dir: Path):
         """A previous run's simulation finished but its epoch_results.pt was
         never saved: score it now. Returns the reward, or None."""
         prev_output = epoch_dir / 'output.out'
@@ -399,7 +405,8 @@ class EpochRun:
                 log.debug(f"  Recovered from existing output.out: reward={reward:.4f}")
             return reward
         except Exception as e:
-            warnings.warn(f"Recovery from output.out failed for {combo_path.name}: {e}")
+            warnings.warn(f"Recovery from output.out failed for {combo_path.name}: {e}",
+                          stacklevel=2)
             return None
 
     def _cached_reward(self, combo_path: Path, epoch_results_file: Path):
@@ -421,7 +428,8 @@ class EpochRun:
                         log.debug(f"  Old reward: {cached.get('reward', 'N/A')} -> "
                                   f"New reward: {reward:.4f}")
                 except Exception as _e:
-                    warnings.warn(f"Could not recompute reward for {combo_path.name}: {_e}")
+                    warnings.warn(f"Could not recompute reward for {combo_path.name}: {_e}",
+                                  stacklevel=2)
                     reward = cached['reward']
             else:
                 reward = cached['reward']
@@ -432,7 +440,8 @@ class EpochRun:
             if verbose:
                 log.debug(f"  Not reusing {epoch_results_file}: {e}")
         except Exception as e:
-            warnings.warn(f"Failed to load cached results for {combo_path.name}: {e}")
+            warnings.warn(f"Failed to load cached results for {combo_path.name}: {e}",
+                          stacklevel=2)
         return None
 
     def prepare_combo(self, args):
@@ -539,7 +548,7 @@ class EpochRun:
                 log.error(f"    {fc}")
             sys.exit(1)
 
-    def _submit_replacement(self, reserve: List[str], job_queue: List[_Job]) -> None:
+    def _submit_replacement(self, reserve: list[str], job_queue: list[_Job]) -> None:
         """Run the next reserve combo in place of a permanently failed one."""
         while reserve:
             rep_str = reserve.pop(0)
@@ -576,7 +585,7 @@ class EpochRun:
             except Exception as rep_e:
                 log.debug(f"  Replacement {rep_path.name} failed: {rep_e}; trying next")
 
-    def _finish_job(self, job: _Job, job_queue: List[_Job], reserve: List[str]) -> None:
+    def _finish_job(self, job: _Job, job_queue: list[_Job], reserve: list[str]) -> None:
         """A submitted job left the queue: retry it, give it up (and replace
         it from the reserve pool) or record its results."""
         max_retries = self.config.get('max_retries', 2)
@@ -617,7 +626,7 @@ class EpochRun:
         try:
             reward = msld_reward(job.epoch_dir, self.reward_cfg, self.opts.verbose)
         except Exception as e:
-            warnings.warn(f"Failed to compute reward for {job.combo_path.name}: {e}")
+            warnings.warn(f"Failed to compute reward for {job.combo_path.name}: {e}", stacklevel=2)
             reward = -100.0
         self.epoch_rewards.append(reward)
         raw_metrics = parse_simulation_metrics(output_file)
@@ -630,15 +639,17 @@ class EpochRun:
                                   raw_metrics, self.run_id), job.epoch_dir / 'epoch_results.pt')
         self.deferred_updates.append((job.combo_path, job.epoch_dir, reward))
 
-    def simulate(self, pending: list, counts: Dict[str, int]) -> int:
+    def simulate(self, pending: list, counts: dict[str, int]) -> int:
         """Phase 2: submit to SLURM and poll until every job has finished.
         Returns the number submitted."""
         max_concurrent = self.config.get('max_concurrent_jobs', 10)
         poll_interval = self.config.get('poll_interval', 10)
         reserve = list(self.opts.reserve_pool) if self.opts.reserve_pool else []
-        job_queue: List[_Job] = []
+        job_queue: list[_Job] = []
         n_submitted = 0
-        live_status = sys.stdout.isatty() and log.isEnabledFor(logging.INFO)
+        # A carriage-return status line, so it bypasses logging; shown only on a
+        # terminal and only when the console shows progress (not under -q).
+        live_status = sys.stdout.isatty() and console_shows(logging.INFO)
         if pending:
             log.info(f"\nPhase 2: submitting {counts['pending']} simulations "
                      f"(max {max_concurrent} concurrent SLURM jobs)")

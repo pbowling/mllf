@@ -13,7 +13,7 @@ import logging
 from itertools import combinations as _icombinations
 from math import comb as _comb
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any
 
 import numpy as np
 
@@ -27,13 +27,13 @@ from mllf.file_handling.generate_combinations import (
 log = logging.getLogger(__name__)
 
 
-def load_manifest(manifest_path: str) -> List[str]:
+def load_manifest(manifest_path: str) -> list[str]:
     """Combo directory paths listed in a manifest file (one per line)."""
-    with open(manifest_path, 'r', encoding='utf-8') as fh:
+    with open(manifest_path, encoding='utf-8') as fh:
         return [ln.strip() for ln in fh if ln.strip()]
 
 
-def count_combinations_fast(sys_entry: Dict, max_subs_per_site: int = 10) -> int:
+def count_combinations_fast(sys_entry: dict, max_subs_per_site: int = 10) -> int:
     """Count combinations for a system using arithmetic only; O(1) memory.
 
     Calls find_site_sub_files (a directory scan) then counts via combinatorics
@@ -47,7 +47,7 @@ def count_combinations_fast(sys_entry: Dict, max_subs_per_site: int = 10) -> int
 
     try:
         found = find_site_sub_files(input_dir)
-    except Exception:
+    except OSError:
         return 0
     eligible = {s: subs for s, subs in found.items() if len(subs) >= 2}
     if not eligible:
@@ -75,8 +75,8 @@ def count_combinations_fast(sys_entry: Dict, max_subs_per_site: int = 10) -> int
     return total
 
 
-def build_system_manifest(sys_entry: Dict, max_combos: Optional[int] = None,
-                          seed: int = 42) -> Dict:
+def build_system_manifest(sys_entry: dict, max_combos: int | None = None,
+                          seed: int = 42) -> dict:
     """Create or load the manifest for one system.
 
     Creating a manifest calls list_possible_combinations which can build a very
@@ -118,9 +118,9 @@ def build_system_manifest(sys_entry: Dict, max_combos: Optional[int] = None,
     return {'sys_entry': sys_entry, 'combos': sys_combos, 'log': lines}
 
 
-def create_and_load_system_manifest(sys_entry: Dict, max_subs_per_site: int = 10,
-                                    max_combos: Optional[int] = None,
-                                    seed: int = 42) -> Dict:
+def create_and_load_system_manifest(sys_entry: dict, max_subs_per_site: int = 10,
+                                    max_combos: int | None = None,
+                                    seed: int = 42) -> dict:
     """Generate combinations, write manifest + metadata to input_dir, then load.
 
     This is the memory-intensive path (list_possible_combinations builds all
@@ -184,7 +184,7 @@ def iter_json_array_streaming(path, chunk_size: int = 1 << 20):
     decoder = json.JSONDecoder()
     buf = ''
     started = False
-    with open(path, 'r') as f:
+    with open(path) as f:
         while True:
             chunk = f.read(chunk_size)
             if not chunk and not buf:
@@ -219,10 +219,10 @@ def iter_json_array_streaming(path, chunk_size: int = 1 << 20):
 
 
 def build_combo_dir_lookup(
-    combos: List[str],
-    combo_system_map: Dict[str, Dict],
-    explicit: Optional[Dict[str, Dict]] = None,
-) -> Dict[str, Any]:
+    combos: list[str],
+    combo_system_map: dict[str, dict],
+    explicit: dict[str, dict] | None = None,
+) -> dict[str, Any]:
     """Pre-scan combo_metadata.json for combos whose directories don't exist.
 
     *explicit* maps combo paths that are in no manifest (e.g. ALF's
@@ -243,8 +243,8 @@ def build_combo_dir_lookup(
     SLURM nodes).
     """
     # Group missing combos by their system's input_dir.
-    missing_by_system: Dict[str, Set[str]] = {}
-    found: Dict[str, Any] = {}
+    missing_by_system: dict[str, set[str]] = {}
+    found: dict[str, Any] = {}
     explicit = explicit or {}
     for c in combos:
         if c in explicit:
@@ -264,7 +264,7 @@ def build_combo_dir_lookup(
     log.debug(f"  {n_missing} combos need creation across "
               f"{n_systems} system(s); scanning metadata ...")
 
-    lookup: Dict[str, Any] = {}
+    lookup: dict[str, Any] = {}
     for idir, needed_paths in missing_by_system.items():
         meta_path = Path(idir) / 'combo_metadata.json'
         if not meta_path.exists():
@@ -282,9 +282,9 @@ def build_combo_dir_lookup(
     return lookup
 
 
-def ensure_combo_dir_exists(combo_path: Path, system_config: Dict,
-                            global_config: Dict, verbose: bool = False,
-                            _lookup: Optional[Dict] = None) -> Path:
+def ensure_combo_dir_exists(combo_path: Path, system_config: dict,
+                            global_config: dict, verbose: bool = False,
+                            _lookup: dict | None = None) -> Path:
     """Ensure a combination directory exists, creating it lazily if needed.
 
     *_lookup* is an optional {combo_path_str: combo_info} dict pre-built by

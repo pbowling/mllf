@@ -10,11 +10,10 @@
 import logging
 import re
 from pathlib import Path
-from typing import Dict, List, Optional
 
 import numpy as np
 import torch
-import torch.nn.functional as F
+import torch.nn.functional as F  # noqa: N812  (the PyTorch convention)
 
 from mllf.cb.epoch_runs import EpochRun, load_graph_data_cache
 from mllf.cb.graph_build import build_graph_and_data
@@ -70,18 +69,19 @@ log = logging.getLogger(__name__)
 PAIR_STAT_KEYS = ('total', 'crossed', 'balanced', 'both')
 
 
-def empty_pair_stats() -> Dict[str, int]:
+def empty_pair_stats() -> dict[str, int]:
+    """Pair statistics counters, all zero."""
     return dict.fromkeys(PAIR_STAT_KEYS, 0)
 
 
 # reading a finished run
 
-def _trans_values(saved_data: Dict) -> List[float]:
+def _trans_values(saved_data: dict) -> list[float]:
     trans = saved_data.get('transitions', [])
     return list(trans.values()) if isinstance(trans, dict) else list(trans)
 
 
-def load_run(combo_path: Path, epoch_dir: Path, combo_system_map: Dict[str, Dict], config: Dict,
+def load_run(combo_path: Path, epoch_dir: Path, combo_system_map: dict[str, dict], config: dict,
              device: str):
     """(graph data, saved epoch_results) of a finished run. The graph comes
     from the run's small cache (built in phase 1) when present, else is
@@ -94,13 +94,13 @@ def load_run(combo_path: Path, epoch_dir: Path, combo_system_map: Dict[str, Dict
     if gd_cache.exists():
         try:
             gd_cache.unlink()
-        except Exception:
+        except OSError:
             pass
     saved_data = torch.load(Path(epoch_dir) / 'epoch_results.pt', weights_only=False)
     return vdata, saved_data
 
 
-def pair_reward(edge_index: torch.Tensor, saved_data: Dict, reward_cfg: Dict,
+def pair_reward(edge_index: torch.Tensor, saved_data: dict, reward_cfg: dict,
                 device: str) -> torch.Tensor:
     """[E, 4] per-pair reward of one run (``compute_pair_reward``)."""
     return compute_pair_reward(
@@ -119,8 +119,8 @@ def pair_reward(edge_index: torch.Tensor, saved_data: Dict, reward_cfg: Dict,
 
 
 def prepare_success_combo_reward(combo_path: Path, epoch_dir: Path,
-                                 combo_system_map: Dict[str, Dict],
-                                 config: Dict, device: str, no_transition_weight: float):
+                                 combo_system_map: dict[str, dict],
+                                 config: dict, device: str, no_transition_weight: float):
     """A finished run's graph and results with its per-edge reward and
     confidence weights: (vdata, saved_data, saved_actions, r_pair,
     edge_weights, transition values). Raises on I/O or graph-build failure."""
@@ -132,12 +132,12 @@ def prepare_success_combo_reward(combo_path: Path, epoch_dir: Path,
     return vdata, saved_data, saved_actions, r_pair, edge_weights, _trans_values(saved_data)
 
 
-def _nsubs_from_site_index(vdata) -> List[int]:
+def _nsubs_from_site_index(vdata) -> list[int]:
     unique_sites = vdata.site_index.unique() if hasattr(vdata, 'site_index') else []
     return [int((vdata.site_index == s).sum().item()) for s in sorted(unique_sites.tolist())]
 
 
-def pair_test_counts(edge_index, saved_data, min_trans: int, min_frac: float) -> Dict[str, int]:
+def pair_test_counts(edge_index, saved_data, min_trans: int, min_frac: float) -> dict[str, int]:
     """Per undirected pair: crossed (>= min_trans transitions), balanced
     (both sampled, minority >= min_frac) and both (the success test,
     hindsight.pair_succeeded)."""
@@ -164,7 +164,7 @@ def pair_test_counts(edge_index, saved_data, min_trans: int, min_frac: float) ->
     return out
 
 
-def _add(total: Dict[str, int], part: Dict[str, int]) -> None:
+def _add(total: dict[str, int], part: dict[str, int]) -> None:
     for k in total:
         total[k] += part[k]
 
@@ -183,8 +183,8 @@ def bc_target_norm(run: EpochRun) -> torch.Tensor:
             if rpt.exists():
                 try:
                     norm_list.append(torch.load(rpt, weights_only=False)['actions'].float())
-                except Exception:
-                    pass
+                except Exception as err:
+                    log.debug(f"Could not read {rpt}: {err}")
         if norm_list:
             target_norm = torch.cat(norm_list, dim=0).std(dim=0).clamp(min=1.0).to(device)
         else:
@@ -204,7 +204,7 @@ def _routed_mask(policy, edge_type, shape, device) -> torch.Tensor:
     return mask
 
 
-def _latest_results(combo_path: Path, source_epoch: Optional[int]) -> Optional[Path]:
+def _latest_results(combo_path: Path, source_epoch: int | None) -> Path | None:
     if source_epoch is not None:
         candidate = combo_path / f"run_{source_epoch:03d}" / 'epoch_results.pt'
         return candidate if candidate.exists() else None
@@ -217,7 +217,7 @@ def _latest_results(combo_path: Path, source_epoch: Optional[int]) -> Optional[P
     return None
 
 
-def _bc_loss(run: EpochRun, combo_path: Path, sys_cfg: Dict, saved_data: Dict) -> torch.Tensor:
+def _bc_loss(run: EpochRun, combo_path: Path, sys_cfg: dict, saved_data: dict) -> torch.Tensor:
     """Confidence-weighted Gaussian NLL of one combo's saved actions."""
     policy, device, verbose = run.policy, run.device, run.opts.verbose
     saved_actions = saved_data['actions'].to(device)
@@ -268,7 +268,7 @@ def _bc_loss(run: EpochRun, combo_path: Path, sys_cfg: Dict, saved_data: Dict) -
         return unweighted()
 
 
-def behavior_cloning_epoch(run: EpochRun, rl_optimizer) -> Dict:
+def behavior_cloning_epoch(run: EpochRun, rl_optimizer) -> dict:
     """One BC gradient step toward each combo's saved actions (those of
     bc_source_epoch, else its latest run)."""
     policy = run.policy
@@ -321,14 +321,14 @@ class _HindsightCounts:
 
     def __init__(self, dims):
         self.steps = {d: [] for d in dims}   # |target - proposed| per head
-        self.unlocks: Dict[str, int] = {}    # inverted b / c brackets unlocked
+        self.unlocks: dict[str, int] = {}    # inverted b / c brackets unlocked
         for k in ('grown', 'bracketed', 'c_trapped', 'c_down', 'pinned', 'stranded', 'uncrossed',
                   'edges', 'offsets', 'held_off', 'gc_runs', 'gc_stepped', 'gc_guarded',
                   'widened', 'narrowed'):
             setattr(self, k, 0)
 
 
-def _hindsight_settings(run: EpochRun) -> Dict:
+def _hindsight_settings(run: EpochRun) -> dict:
     """The hindsight update's settings, read once per epoch."""
     b, rc = run.bandit, run.reward_cfg
     caps = b.step_caps
@@ -356,8 +356,8 @@ def _hindsight_settings(run: EpochRun) -> Dict:
     }
 
 
-def _hindsight_targets_for_run(run: EpochRun, s: Dict, n: _HindsightCounts, combo_path_u: Path,
-                               epoch_dir_u: Path, vdata_u, saved_data: Dict, saved_actions,
+def _hindsight_targets_for_run(run: EpochRun, s: dict, n: _HindsightCounts, combo_path_u: Path,
+                               epoch_dir_u: Path, vdata_u, saved_data: dict, saved_actions,
                                applied,
                                combined_weight):
     """Per-pair state updates for one run, and the shared model's targets and
@@ -529,7 +529,7 @@ def _regression_update(run: EpochRun, items: list) -> None:
     run.epoch_info['regression'] = dict(rs)
 
 
-def hindsight_update(run: EpochRun, pair_stats: Dict[str, Dict[str, int]]) -> int:
+def hindsight_update(run: EpochRun, pair_stats: dict[str, dict[str, int]]) -> int:
     """Bayesian-head update from every crash-free run of the epoch.
     Unlike REINFORCE there is no baseline, success floor or failure batch:
     compute_pair_reward's -1 for an unvisited pair already makes a poorly
@@ -647,8 +647,8 @@ def hindsight_update(run: EpochRun, pair_stats: Dict[str, Dict[str, int]]) -> in
 
 # REINFORCE
 
-def sample_replay_items(combos: List[str], current_epoch: int, k_total: int,
-                        max_lookback: Optional[int], rng: np.random.RandomState) -> List[tuple]:
+def sample_replay_items(combos: list[str], current_epoch: int, k_total: int,
+                        max_lookback: int | None, rng: np.random.RandomState) -> list[tuple]:
     """Up to *k_total* (combo_path, run_dir) pairs from the combos' own
     earlier epochs (``run_{epoch:03d}/epoch_results.pt``, before
     ``current_epoch`` and within ``max_lookback`` epochs of it), for replay
@@ -678,9 +678,9 @@ def sample_replay_items(combos: List[str], current_epoch: int, k_total: int,
 
 
 def compute_replay_awr_loss(policy, combo_path: Path, epoch_dir: Path,
-                            combo_system_map: Dict[str, Dict],
-                            config: Dict, device: str, no_transition_weight: float,
-                            awr_temperature: float) -> Optional[torch.Tensor]:
+                            combo_system_map: dict[str, dict],
+                            config: dict, device: str, no_transition_weight: float,
+                            awr_temperature: float) -> torch.Tensor | None:
     """AWR loss for one replayed (combo, past epoch) run: the confidence-
     weighted Gaussian NLL of its saved action, weighted by
     exp(reward / temperature) clamped at 20 (as in AWR pretraining). None if
@@ -702,7 +702,8 @@ def compute_replay_awr_loss(policy, combo_path: Path, epoch_dir: Path,
                     {'ddg_pairs': ddg_pairs, 'populations': populations},
                     nsubs_per_site=nsubs_per_site, pairs=build_directed_pairs(nsubs_per_site))
                 pairwise_weight = torch.tensor(w, dtype=torch.float32, device=device).unsqueeze(-1)
-            except Exception:
+            except Exception as err:
+                log.debug(f"No pairwise weights for {combo_path.name}: {err}")
                 pairwise_weight = None
         if pairwise_weight is None:
             pairwise_weight = edge_weights.unsqueeze(-1)
@@ -711,11 +712,12 @@ def compute_replay_awr_loss(policy, combo_path: Path, epoch_dir: Path,
         if weighted_logp.numel() == 0:
             return None
         return -weighted_logp.mean()
-    except Exception:
+    except Exception as err:
+        log.warning(f"Replay AWR loss failed for {combo_path.name}: {err}")
         return None
 
 
-def _reinforce_batches(run: EpochRun, pair_stats: Dict[str, int], min_trans, failure_advantage,
+def _reinforce_batches(run: EpochRun, pair_stats: dict[str, int], min_trans, failure_advantage,
                        pair_balance_threshold: float, no_transition_weight: float):
     """(success batch, failure batch, partial count) from the epoch's runs.
     A run enters the success batch if any site meets the transition floor;
@@ -803,7 +805,7 @@ def _reward_baseline(run: EpochRun, raw_batch, n_partial: int, no_transition_wei
 
 
 def _bc_auxiliary_loss(run: EpochRun, combo_path_u: Path, vdata_u,
-                       target_norm) -> Optional[torch.Tensor]:
+                       target_norm) -> torch.Tensor | None:
     """MSE toward bc_source_epoch's saved actions (bc_auxiliary_weight)."""
     bc_pt = combo_path_u / f"run_{run.opts.bc_source_epoch:03d}" / 'epoch_results.pt'
     if not bc_pt.exists():
@@ -815,11 +817,12 @@ def _bc_auxiliary_loss(run: EpochRun, combo_path_u: Path, vdata_u,
             bc_target = bc_target.unsqueeze(-1).expand_as(bc_mean)
         mask = _routed_mask(run.policy, vdata_u.edge_type, bc_mean.shape, run.device)
         return F.mse_loss((bc_mean / target_norm)[mask], (bc_target.detach() / target_norm)[mask])
-    except Exception:
+    except Exception as err:
+        log.debug(f"No BC target for {combo_path_u.name}: {err}")
         return None
 
 
-def reinforce_update(run: EpochRun, rl_optimizer, target_norm, pair_stats: Dict[str, int]) -> int:
+def reinforce_update(run: EpochRun, rl_optimizer, target_norm, pair_stats: dict[str, int]) -> int:
     """One REINFORCE step: the success batch, the down-weighted failure batch
     and history replay share a single zero_grad / backward / step (two Adam
     steps would move the policy about twice as far). Returns n_success."""
@@ -852,7 +855,7 @@ def reinforce_update(run: EpochRun, rl_optimizer, target_norm, pair_stats: Dict[
     rl_optimizer.zero_grad()
     if use_context_baseline:
         baseline_optimizer.zero_grad()
-    for (combo_path_u, vdata_u, saved_actions, r_pair, logp_old, edge_weights_u) in raw_batch:
+    for (combo_path_u, vdata_u, saved_actions, r_pair, _logp_old, edge_weights_u) in raw_batch:
         try:
             if use_context_baseline:
                 # "Typical reward for a context like this edge/system": the

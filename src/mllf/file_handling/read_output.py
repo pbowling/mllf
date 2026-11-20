@@ -1,8 +1,12 @@
+"""Parse CHARMM/pyCHARMM MSLD output files.
+
+Populations, transitions, pairwise DDG, lambda trajectories and the
+per-pair lambda profile, read from the text of a run's output.
+"""
 import json
 import math
 import re
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
 
 
 def terminated_normally(text: str) -> bool:
@@ -17,8 +21,8 @@ def terminated_normally(text: str) -> bool:
     return has_termination and has_dynamics
 
 
-def _find_header_lambdas(lines: List[str], start_idx: int,
-                         search_forward: bool = False) -> List[float]:
+def _find_header_lambdas(lines: list[str], start_idx: int,
+                         search_forward: bool = False) -> list[float]:
     """Search for a header line containing lambda values.
 
     Looks for lines containing 'BLOCK' or 'SITE' and extracts all floats in that line.
@@ -53,7 +57,7 @@ def _find_header_lambdas(lines: List[str], start_idx: int,
     return []
 
 
-def parse_single_population(text: str) -> Dict[int, Dict[float, int]]:
+def parse_single_population(text: str) -> dict[int, dict[float, int]]:
     """Parse SINGLE POPULATION table blocks.
 
     Returns a mapping block -> {"counts": {lambda_value: count, ...}, "site": site_index or None}
@@ -61,7 +65,7 @@ def parse_single_population(text: str) -> Dict[int, Dict[float, int]]:
     the population table. The site association is discovered by scanning
     nearby 'Site:' sections and the 'SINGLE DDG>' block listings.
     """
-    results: Dict[int, Dict[str, object]] = {}
+    results: dict[int, dict[str, object]] = {}
     lines = text.splitlines()
     # Find the index of the 'Total Population Count' block (if present)
     header_idx = None
@@ -92,7 +96,7 @@ def parse_single_population(text: str) -> Dict[int, Dict[float, int]]:
         lambdas = [0.95, 0.99]
 
     # Build block->site mapping by scanning SINGLE DDG entries grouped under Site: sections
-    block_to_site: Dict[int, int] = {}
+    block_to_site: dict[int, int] = {}
     site_re = re.compile(r"^Site:\s*(\d+)")
     ddg_re = re.compile(r"SINGLE DDG>\s*(\d+)\s+(\d+)")
     current_site = None
@@ -131,14 +135,14 @@ def parse_single_population(text: str) -> Dict[int, Dict[float, int]]:
 
 
 def parse_transitions_and_rates(
-        text: str) -> Tuple[Dict[int, Dict[float, int]], Dict[int, Dict[float, float]]]:
+        text: str) -> tuple[dict[int, dict[float, int]], dict[int, dict[float, float]]]:
     """Parse SINGLE TRANSITIONS and SINGLE TRANS RATES tables.
 
     Returns (transitions, rates) where each is mapping site -> {lambda: value}
     and the lambda columns are determined by scanning the header above the tables.
     """
-    transitions: Dict[int, Dict[float, int]] = {}
-    rates: Dict[int, Dict[float, float]] = {}
+    transitions: dict[int, dict[float, int]] = {}
+    rates: dict[int, dict[float, float]] = {}
     lines = text.splitlines()
 
     # collect indices for transitions and rates lines
@@ -194,7 +198,7 @@ def parse_transitions_and_rates(
     return transitions, rates
 
 
-def parse_fraction_physical_ligand(text: str) -> Optional[float]:
+def parse_fraction_physical_ligand(text: str) -> float | None:
     """Parse the FRACTION PHYSICAL LIGAND diagnostic and return the
     highest-lambda (rightmost / 0.990) value.
 
@@ -239,7 +243,7 @@ def parse_fraction_physical_ligand(text: str) -> Optional[float]:
         return None
 
 
-def parse_single_ddg(text: str) -> Dict[Tuple[int, int], Optional[float]]:
+def parse_single_ddg(text: str) -> dict[tuple[int, int], float | None]:
     """Parse SINGLE DDG table to discover which substituent pairs had transitions.
 
     For each unordered pair (blk_i, blk_j) with blk_i < blk_j, returns the biased
@@ -263,7 +267,7 @@ def parse_single_ddg(text: str) -> Dict[Tuple[int, int], Optional[float]]:
                 only one transition so no round-trip free energy estimate).
         Empty dict if no SINGLE DDG section is found.
     """
-    result: Dict[Tuple[int, int], Optional[float]] = {}
+    result: dict[tuple[int, int], float | None] = {}
     lines = text.splitlines()
 
     # Detect number of lambda columns from the DDG header line.
@@ -292,7 +296,7 @@ def parse_single_ddg(text: str) -> Dict[Tuple[int, int], Optional[float]]:
         # Parse values; convert 'NaN' and Inf to None.
         # Inf means only one crossing (no round-trip), so DDG is undefined;
         # treat it the same as NaN (no usable crossing data).
-        vals: List[Optional[float]] = []
+        vals: list[float | None] = []
         for v in raw:
             if v.lower() == 'nan':
                 vals.append(None)
@@ -318,7 +322,7 @@ def parse_single_ddg(text: str) -> Dict[Tuple[int, int], Optional[float]]:
 OUTPUT_FILE_NAMES = ("output.out", "output")
 
 
-def resolve_output_file(run_dir: Union[str, Path]) -> Optional[Path]:
+def resolve_output_file(run_dir: str | Path) -> Path | None:
     """Locate the CHARMM output for a run without requiring a local copy.
 
     Checks ``run_dir`` itself first (``output.out``, then ``output``). Collected
@@ -339,7 +343,7 @@ def resolve_output_file(run_dir: Union[str, Path]) -> Optional[Path]:
     return next((c for c in candidates if c.is_file()), None)
 
 
-def parse_lambda_trajectory(text: str) -> Tuple[Optional[int], List[List[float]]]:
+def parse_lambda_trajectory(text: str) -> tuple[int | None, list[list[float]]]:
     """Parse the per-frame lambda trajectory printed by ``traj lamb print``.
 
     CHARMM prints a header naming the block range, followed by one line per
@@ -358,14 +362,14 @@ def parse_lambda_trajectory(text: str) -> Tuple[Optional[int], List[List[float]]
         lambda lists with the time column dropped. Empty if no trajectory
         was printed.
     """
-    first_block: Optional[int] = None
-    n_blocks: Optional[int] = None
+    first_block: int | None = None
+    n_blocks: int | None = None
     hdr = re.search(r"LAMBDA\.+TIME.*?BLOCKS\s+(\d+)\s+THRU\s+BLOCK\s+(\d+)", text)
     if hdr:
         first_block = int(hdr.group(1))
         n_blocks = int(hdr.group(2)) - first_block + 1
-    frames: List[List[float]] = []
-    partial: Optional[List[float]] = None    # a wrapped frame still short of n_blocks
+    frames: list[list[float]] = []
+    partial: list[float] | None = None    # a wrapped frame still short of n_blocks
     for m in re.finditer(r"^\s*LAMBDA>\s+([^\n]+)", text, re.MULTILINE):
         try:
             vals = [float(v) for v in m.group(1).split()]
@@ -387,7 +391,7 @@ def parse_lambda_trajectory(text: str) -> Tuple[Optional[int], List[List[float]]
     return first_block, frames
 
 
-def parse_endpoint_nodes(text: str) -> Optional[Dict]:
+def parse_endpoint_nodes(text: str) -> dict | None:
     """Each block's own endpoint occupancy, from the lambda trajectory.
 
     Returns {'frames': N, 'core': {block: frames with lambda >= 0.99},
@@ -440,7 +444,7 @@ END_CORE = 0.01
 NEAR_END_WIDTH = 0.20
 
 
-def _pair_counts(frames, ci: int, cj: int) -> Dict[str, int]:
+def _pair_counts(frames, ci: int, cj: int) -> dict[str, int]:
     """Bin one pair's on-edge frames along r = lambda_j / (lambda_i + lambda_j)."""
     mid_lo, mid_hi = BARRIER_MID_WINDOW
     n = {"edge": 0, "end0": 0, "end1": 0, "mid": 0,
@@ -476,7 +480,7 @@ PHYSICAL_LAMBDA = 0.99   # a site is in a physical state when one substituent ha
 
 
 def _pair_transition_counts(frames, pairs, first_block: int,
-                            n_cols: int) -> Dict[Tuple[int, int], int]:
+                            n_cols: int) -> dict[tuple[int, int], int]:
     """Per-pair transition counts at the λ >= PHYSICAL_LAMBDA cutoff.
 
     CHARMM's SINGLE TRANSITIONS definition, resolved by pair: at each site,
@@ -493,7 +497,7 @@ def _pair_transition_counts(frames, pairs, first_block: int,
     decimals; CHARMM compares unrounded values).
     """
     # group blocks into sites via the pair graph
-    parent: Dict[int, int] = {}
+    parent: dict[int, int] = {}
 
     def find(x):
         while parent.setdefault(x, x) != x:
@@ -502,11 +506,11 @@ def _pair_transition_counts(frames, pairs, first_block: int,
         return x
     for a, b in pairs:
         parent[find(a)] = find(b)
-    sites: Dict[int, List[int]] = {}
+    sites: dict[int, list[int]] = {}
     for blk in list(parent):
         sites.setdefault(find(blk), []).append(blk)
 
-    counts: Dict[Tuple[int, int], int] = {}
+    counts: dict[tuple[int, int], int] = {}
     for blocks in sites.values():
         cols = [(blk, blk - first_block)
                 for blk in sorted(blocks) if 0 <= blk - first_block < n_cols]
@@ -524,9 +528,9 @@ def _pair_transition_counts(frames, pairs, first_block: int,
 
 def parse_pair_profile(
     text: str,
-    pairs: Optional[List[Tuple[int, int]]] = None,
-    temperature: Optional[float] = None,
-) -> Dict[Tuple[int, int], Dict[str, Optional[float]]]:
+    pairs: list[tuple[int, int]] | None = None,
+    temperature: float | None = None,
+) -> dict[tuple[int, int], dict[str, float | None]]:
     """Barrier, skew and end signals (kcal/mol) from each pair's biased lambda profile.
 
     For a pair of blocks (lo, hi) on the same site, frames on the pair's edge
@@ -604,13 +608,13 @@ def parse_pair_profile(
     n_cols = min(len(f) for f in frames)
     norm_pairs = [(min(a, b), max(a, b)) for a, b in pairs]
     transitions = _pair_transition_counts(frames, norm_pairs, first_block, n_cols)
-    result: Dict[Tuple[int, int], Dict[str, Optional[float]]] = {}
+    result: dict[tuple[int, int], dict[str, float | None]] = {}
     for blk_a, blk_b in pairs:
         lo, hi = (blk_a, blk_b) if blk_a < blk_b else (blk_b, blk_a)
         ci, cj = lo - first_block, hi - first_block
-        out: Dict[str, Optional[float]] = {"barrier": None, "skew": None, "end": None,
-                                           "transitions": transitions.get((lo, hi), 0),
-                                           "endpoints": None}
+        out: dict[str, float | None] = {"barrier": None, "skew": None, "end": None,
+                                        "transitions": transitions.get((lo, hi), 0),
+                                        "endpoints": None}
         result[(lo, hi)] = out
         if ci < 0 or cj >= n_cols:
             continue
@@ -633,9 +637,9 @@ def parse_pair_profile(
 
 def parse_pair_barriers(
     text: str,
-    pairs: Optional[List[Tuple[int, int]]] = None,
-    temperature: Optional[float] = None,
-) -> Dict[Tuple[int, int], Optional[float]]:
+    pairs: list[tuple[int, int]] | None = None,
+    temperature: float | None = None,
+) -> dict[tuple[int, int], float | None]:
     """Biased midpoint free-energy barrier (kcal/mol) for each substituent pair.
 
     Convenience wrapper returning only the ``barrier`` entry of
@@ -653,7 +657,7 @@ def parse_pair_barriers(
 HOLDOFF_PARTNER_MIN = 0.02
 
 
-def parse_site_holdoff(text: str, pairs: Optional[List[Tuple[int, int]]] = None) -> List[Dict]:
+def parse_site_holdoff(text: str, pairs: list[tuple[int, int]] | None = None) -> list[dict]:
     """Per site, where the absolute lambda trajectory sits around its dominant substituent.
 
     Sites are the connected blocks of the same-site ``pairs`` (default: the
@@ -681,14 +685,14 @@ def parse_site_holdoff(text: str, pairs: Optional[List[Tuple[int, int]]] = None)
         first_block = 2
     if pairs is None:
         pairs = sorted(parse_single_ddg(text).keys())
-    sites: List[set] = []
+    sites: list[set] = []
     for a, b in pairs:
         hit = [s for s in sites if a in s or b in s]
         merged = set().union({a, b}, *hit)
         sites = [s for s in sites if s not in hit] + [merged]
     n_cols = min(len(f) for f in frames)
     lam = [f[:n_cols] for f in frames]
-    out: List[Dict] = []
+    out: list[dict] = []
     for blocks in sorted(sorted(s) for s in sites):
         cols = [b - first_block for b in blocks]
         if not cols or min(cols) < 0 or max(cols) >= n_cols:

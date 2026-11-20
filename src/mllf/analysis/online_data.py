@@ -43,7 +43,6 @@ import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
 
 import numpy as np
 
@@ -61,34 +60,38 @@ FULL_TEST = (10, 0.2)
 
 @dataclass
 class OnlineData:
-    config: Dict
+    """An online run's outputs, read by ``load_online`` for analysis."""
+    config: dict
     run_dir: Path
-    stages: List[Dict]
-    env: Dict[str, str]                      # system -> environment
+    stages: list[dict]
+    env: dict[str, str]                      # system -> environment
     epochs: 'object'                         # DataFrame, one row per epoch
     stage_rows: 'object'                     # DataFrame, one row per (epoch, system)
-    ledger: Dict[str, Dict]
-    stage_state: Dict[str, Dict]
-    validation: Set[Tuple[str, str]] = field(default_factory=set)
-    group_combos: Dict[str, List[str]] = field(default_factory=dict)
-    ref_keys: Optional[Set[str]] = None
-    alf_group_systems: Set[str] = field(default_factory=set)   # group_set = ALF's groups
+    ledger: dict[str, dict]
+    stage_state: dict[str, dict]
+    validation: set[tuple[str, str]] = field(default_factory=set)
+    group_combos: dict[str, list[str]] = field(default_factory=dict)
+    ref_keys: set[str] | None = None
+    alf_group_systems: set[str] = field(default_factory=set)   # group_set = ALF's groups
     scouting_ns: float = 0.0
     # 'stage': each stage's own group test, as training judged it;
     # 'balance': the balance test at balance_test for every group run;
     # 'sampling': every substituent sampled once, one run (balance_test (0, 0))
     group_test_mode: str = 'stage'
-    balance_test: Tuple[float, int] = (0.5, 10)
+    balance_test: tuple[float, int] = (0.5, 10)
 
     @property
-    def systems(self) -> List[str]:
+    def systems(self) -> list[str]:
+        """Names of the systems in the config, in config order."""
         return [s['name'] for s in self.config.get('systems', [])]
 
     @property
-    def stage_names(self) -> List[str]:
+    def stage_names(self) -> list[str]:
+        """Names of the stages, in order."""
         return [s['name'] for s in self.stages]
 
-    def group_test(self) -> Tuple[float, int]:
+    def group_test(self) -> tuple[float, int]:
+        """(min population ratio, min site transitions) of the stages' group test."""
         adv = next((s.get('advance') or {} for s in self.stages
                     if (s.get('advance') or {}).get('type') in ('groups_done', 'combos_balanced')),
                    {})
@@ -99,13 +102,13 @@ class OnlineData:
         """The stages' group_pass_window (the most runs pooled by the group test)."""
         return max([int(s.get('group_pass_window', 1)) for s in self.stages] or [1])
 
-    def production_test(self) -> Optional[Dict]:
+    def production_test(self) -> dict | None:
         """The group stages' advance.production, or None."""
         return next(((s.get('advance') or {}).get('production') for s in self.stages
                      if (s.get('advance') or {}).get('type') == 'groups_done'
                      and (s.get('advance') or {}).get('production')), None)
 
-    def alf_test(self) -> Tuple:
+    def alf_test(self) -> tuple:
         """The test ALF's runs are judged by, as a cache key: ('production',
         min_end_fraction, min_visits_per_ns, min_end_share or None) or
         ('balance', ratio, transitions)."""
@@ -119,7 +122,7 @@ class OnlineData:
             else self.group_test()
         return ('balance', float(ratio), int(trans))
 
-    def stage_group_test(self, stage_name: Optional[str]) -> Dict:
+    def stage_group_test(self, stage_name: str | None) -> dict:
         """The group test of one stage, as training applies it: the balance
         test (min_population_ratio / min_site_transitions), pooled over
         group_pass_window runs, or the end-state test (advance.production,
@@ -144,14 +147,15 @@ class OnlineData:
                 'production': prod or None,
                 'window': 1 if prod else int(st.get('group_pass_window', 1))}
 
-    def short_test(self) -> Tuple[int, float]:
+    def short_test(self) -> tuple[int, float]:
+        """(min transitions, min minority fraction) of the stages' short-run test."""
         st = next((s for s in self.stages if s.get('run_steps')), {})
         return (int(st.get('explore_min_transitions', 2)),
                 float(st.get('explore_min_fraction', 0.2)))
 
 
-def load_online(config: Dict, run_dir=None, group_test: str = 'stage',
-                balance_test: Tuple[float, int] = (0.5, 10)) -> OnlineData:
+def load_online(config: dict, run_dir=None, group_test: str = 'stage',
+                balance_test: tuple[float, int] = (0.5, 10)) -> OnlineData:
     """Read a run's outputs; ``run_dir`` defaults to the config's output.base_dir.
     The config gets training's defaults first (``with_hindsight_defaults``,
     e.g. each stage's group_pass_window), so runs are judged as training
@@ -287,14 +291,15 @@ def parse_epoch_log(path: Path):
 
 # run outcomes
 
-def combo_subs(name: str) -> List[Tuple[int, List[int]]]:
+def combo_subs(name: str) -> list[tuple[int, list[int]]]:
     """[(site, [subs])] of a combo name."""
     return [(int(s), [int(x) for x in subs.strip('_').split('_')])
             for s, subs in re.findall(r'site(\d+)_subs_([\d_]+?)(?=__site|$|_run)', name)]
 
 
-def classify_pair(p0: float, p1: float, crossings: Optional[float],
-                  test: Tuple[int, float] = FULL_TEST) -> str:
+def classify_pair(p0: float, p1: float, crossings: float | None,
+                  test: tuple[int, float] = FULL_TEST) -> str:
+    """Outcome of one pair: 'success', or the first test it fails."""
     total = p0 + p1
     if p0 <= 0 and p1 <= 0:
         return 'neither sampled'
@@ -307,7 +312,7 @@ def classify_pair(p0: float, p1: float, crossings: Optional[float],
     return 'success'
 
 
-def classify_group(pops: List[float], trans: List[float], nsubs: List[int],
+def classify_group(pops: list[float], trans: list[float], nsubs: list[int],
                    ratio: float = 0.5, min_trans: int = 10) -> str:
     """Worst site decides (unsampled > uneven > few transitions > passed)."""
     rank = {o: i for i, o in enumerate(GROUP_OUTCOMES)}
@@ -329,7 +334,7 @@ def classify_group(pops: List[float], trans: List[float], nsubs: List[int],
     return worst
 
 
-def _counts(saved: Dict) -> Tuple[List[float], List[float], Dict]:
+def _counts(saved: dict) -> tuple[list[float], list[float], dict]:
     pops = saved.get('populations') or []
     if isinstance(pops, dict):
         pops = [pops[k] for k in sorted(pops, key=int)]
@@ -339,7 +344,7 @@ def _counts(saved: Dict) -> Tuple[List[float], List[float], Dict]:
     return [float(p) for p in pops], [float(t) for t in trans], saved.get('transition_pairs') or {}
 
 
-def _read_run(run_dir: Path) -> Optional[Dict]:
+def _read_run(run_dir: Path) -> dict | None:
     """Populations and transitions of a finished run: epoch_results.pt, else
     the run's output (scouting runs have no epoch_results.pt)."""
     path = run_dir / 'epoch_results.pt'
@@ -347,7 +352,8 @@ def _read_run(run_dir: Path) -> Optional[Dict]:
         import torch
         try:
             return torch.load(path, map_location='cpu', weights_only=False)
-        except Exception:
+        except Exception as err:
+            log.warning(f"Could not read {path}: {err}")
             return None
     out = run_dir / 'output.out'
     if out.exists():
@@ -363,7 +369,7 @@ def _read_run(run_dir: Path) -> Optional[Dict]:
     return None
 
 
-def _run_record(task) -> Optional[Dict]:
+def _run_record(task) -> dict | None:
     run_dir, rec, role, short_test, gtest = task
     saved = _read_run(run_dir)
     if saved is None:
@@ -438,13 +444,13 @@ def scan_runs(data: OnlineData, workers: int = 8):
     return pd.DataFrame(rows)
 
 
-def _pool_group_runs(rows: List[Dict]) -> None:
+def _pool_group_runs(rows: list[dict]) -> None:
     """A group run that failed alone but passes pooled with the group's
     previous runs (its stage's group_pass_window - 1 of them;
     ``system_stages.pooled_group_test``, as training judges it) becomes
     'passed with previous run'. Stages with the end-state test do not pool."""
     from mllf.cb.system_stages import pooled_group_test
-    by_group: Dict[Tuple[str, str], List[Dict]] = {}
+    by_group: dict[tuple[str, str], list[dict]] = {}
     for r in rows:
         # training pools a group's training runs only (not its scouting run)
         if r.get('_counts') is not None and r['role'] == 'group':
@@ -463,7 +469,7 @@ def _pool_group_runs(rows: List[Dict]) -> None:
 
 # ALF
 
-def alf_group_runs(dataset_dir: Path, test: Tuple) -> List[Tuple[str, float, bool]]:
+def alf_group_runs(dataset_dir: Path, test: tuple) -> list[tuple[str, float, bool]]:
     """ALF's runs of one group in run order: (run, simulated ns, passed
     ``test``, ``OnlineData.alf_test``). Runs without a readable length or
     results are skipped."""
@@ -495,8 +501,8 @@ def alf_group_runs(dataset_dir: Path, test: Tuple) -> List[Tuple[str, float, boo
     return out
 
 
-def alf_production(res: Dict, nsubs: List[int], ns: float, min_end: float,
-                   min_visits: float, min_end_share: Optional[float] = None) -> bool:
+def alf_production(res: dict, nsubs: list[int], ns: float, min_end: float,
+                   min_visits: float, min_end_share: float | None = None) -> bool:
     """The end-state test (``system_stages.production_balanced``) of an
     ALF run from its simulation_results.json: each block's frames at
     lambda >= 0.99 (CHARMM's population count, what parse_endpoint_nodes
@@ -527,7 +533,7 @@ def alf_cache_path(pretraining_root) -> Path:
 
 
 def alf_runs(data: OnlineData, pretraining_root,
-             cache_path: Optional[Path] = None) -> Dict[str, Dict[str, list]]:
+             cache_path: Path | None = None) -> dict[str, dict[str, list]]:
     """{system: {ALF dataset: alf_group_runs}} for the run's systems, read once
     per group test into ``cache_path`` (default ``alf_cache_path``). A system's
     entry is read again when its dataset directories (their names and
@@ -555,7 +561,7 @@ def alf_runs(data: OnlineData, pretraining_root,
     return {s: by_test[s] for s in data.systems if by_test.get(s)}
 
 
-def _pass_epoch(run_dir: str, st: Dict) -> Optional[int]:
+def _pass_epoch(run_dir: str, st: dict) -> int | None:
     """Epoch of a group's passing run: -1 for a scouting run, else run_NNN."""
     if run_dir in (st.get('scouted_groups') or {}).values():
         return -1
@@ -563,8 +569,8 @@ def _pass_epoch(run_dir: str, st: Dict) -> Optional[int]:
     return int(m.group(1)) if m else None
 
 
-def group_attributed_ns(system: str, ledger: Dict[str, Dict], groups: List[str],
-                        through: Dict[str, Optional[int]]) -> Dict[str, float]:
+def group_attributed_ns(system: str, ledger: dict[str, dict], groups: list[str],
+                        through: dict[str, int | None]) -> dict[str, float]:
     """Training ns of each group: its own runs plus its pair runs, a pair in
     several groups split equally among them, through ``through[group]`` (the
     epoch it passed; None counts every run). Validation runs are left out."""
@@ -583,10 +589,10 @@ def group_attributed_ns(system: str, ledger: Dict[str, Dict], groups: List[str],
     return out
 
 
-def group_pass_epochs(runs, system: str) -> Dict[str, int]:
+def group_pass_epochs(runs, system: str) -> dict[str, int]:
     """{group combo: epoch of its first passing run (-1 for scouting)} from
     ``scan_runs``' outcomes."""
-    out: Dict[str, int] = {}
+    out: dict[str, int] = {}
     if runs is None or runs.empty:
         return out
     ok = runs[(runs['system'] == system) & (runs['test'] == 'group')
@@ -598,7 +604,7 @@ def group_pass_epochs(runs, system: str) -> Dict[str, int]:
     return out
 
 
-def convergence_tables(data: OnlineData, alf: Dict[str, Dict[str, list]], runs=None):
+def convergence_tables(data: OnlineData, alf: dict[str, dict[str, list]], runs=None):
     """(per system, per group) simulated ns to convergence, MLLF vs ALF.
 
     MLLF, per system: training ns (scouting included, validation excluded)
@@ -663,7 +669,7 @@ def convergence_tables(data: OnlineData, alf: Dict[str, Dict[str, list]], runs=N
                 'alf_passed': ns_pass is not None if name else None,
                 'alf_ns': (ns_pass if ns_pass is not None else ns_cum) if name else np.nan,
                 'alf_ns_total': ns_cum if name else np.nan})
-        for name, alf_group in alf_sorted:
+        for _name, alf_group in alf_sorted:
             ns_cum, ns_pass = 0.0, None
             for _, ns, ok in alf_group:
                 ns_cum += ns

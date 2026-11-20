@@ -12,10 +12,11 @@ Sign convention: flat ``cs*``/``xs*``/``ss*`` values (what CHARMM receives via
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import numpy as np
 
@@ -25,6 +26,9 @@ from .read_bias_coeff import (
     NONLINEAR_SIGN_KEY,
     parse_old,
 )
+
+
+log = logging.getLogger(__name__)
 
 
 def write_variables_py_from_inp(inp_path: str, out_path: str):
@@ -194,9 +198,9 @@ def write_variables_py_from_inp(inp_path: str, out_path: str):
     return out_path
 
 
-def fit_site_b(site_nodes: List[int], linear_directed: Dict[Tuple[int, int], float],
-               edge_var: Optional[Dict[Tuple[int, int], float]] = None
-               ) -> Tuple[Dict[int, float], Dict[str, float]]:
+def fit_site_b(site_nodes: list[int], linear_directed: dict[tuple[int, int], float],
+               edge_var: dict[tuple[int, int], float] | None = None
+               ) -> tuple[dict[int, float], dict[str, float]]:
     """Per-substituent b for one site from every directed edge's b difference.
 
     Each directed edge (i -> j) predicts b[j] - b[i]; (j -> i) predicts the
@@ -214,7 +218,7 @@ def fit_site_b(site_nodes: List[int], linear_directed: Dict[Tuple[int, int], flo
     others = list(site_nodes[1:])
     col = {n: c for c, n in enumerate(others)}
     in_site = set(site_nodes)
-    pairs: Dict[Tuple[int, int], List[Tuple[float, float]]] = {}
+    pairs: dict[tuple[int, int], list[tuple[float, float]]] = {}
     for (src, dst), val in linear_directed.items():
         if src not in in_site or dst not in in_site or src == dst:
             continue
@@ -292,7 +296,7 @@ def write_variables_from_actions(combo_dir: str, data, extras: dict, actions,
         for base, pair in base_map.items():
             try:
                 fwd, bwd = pair
-            except Exception:
+            except (TypeError, ValueError):
                 continue
             rel_to_base[fwd] = base
             rel_to_base[bwd] = base
@@ -346,7 +350,9 @@ def write_variables_from_actions(combo_dir: str, data, extras: dict, actions,
                         action_vals[base_name] = float(
                             a[idx].item() if hasattr(
                                 a[idx], 'item') else a[idx])
-                    except Exception:
+                    except (TypeError, ValueError, IndexError, RuntimeError) as err:
+                        log.warning(f"Edge {k}: no {base_name} value in the action ({err}); "
+                                    "writing 0.0")
                         action_vals[base_name] = 0.0
             else:
                 # Fallback: treat as scalar or list
@@ -365,6 +371,7 @@ def write_variables_from_actions(combo_dir: str, data, extras: dict, actions,
                         # Fallback: default to quadratic
                         action_vals['quadratic'] = scalar_val
         except Exception:
+            # The action came in an unexpected shape; read it as one scalar.
             try:
                 val = float(actions[k])
                 action_vals = {
@@ -375,7 +382,8 @@ def write_variables_from_actions(combo_dir: str, data, extras: dict, actions,
                 else:
                     # Fallback: default to quadratic
                     action_vals['quadratic'] = val
-            except Exception:
+            except (TypeError, ValueError, RuntimeError) as err:
+                log.warning(f"Edge {k}: could not read the action ({err}); writing zero biases")
                 action_vals = {
                     base_name: 0.0 for base_name in [
                         'linear', 'quadratic', 'skew', 'end']}
@@ -423,7 +431,7 @@ def write_variables_from_actions(combo_dir: str, data, extras: dict, actions,
                     v = sum_val / count  # Average both directions
                 else:
                     v = float(val_data)
-            except Exception:
+            except (TypeError, ValueError, ZeroDivisionError):
                 v = 0.0
             # Clip to prevent extreme values
             v = max(-bias_clip, min(bias_clip, v))
@@ -446,7 +454,7 @@ def write_variables_from_actions(combo_dir: str, data, extras: dict, actions,
         for (src, dst), val in directed_vals.items():
             try:
                 v = float(val)
-            except Exception:
+            except (TypeError, ValueError):
                 v = 0.0
             v = max(-bias_clip, min(bias_clip, v))
             mat[src][dst] = v
@@ -471,30 +479,30 @@ def write_variables_from_actions(combo_dir: str, data, extras: dict, actions,
     # Determine site groups: ordered lists of node indices per site, with the
     # reference substituent (sub == 1) first. Prefer graph_info.json (accurate
     # site/sub metadata); fall back to contiguous nsubs_per_site blocks.
-    site_groups: List[List[int]] = []
+    site_groups: list[list[int]] = []
     graph_info_path = combo_dir / 'graph_info.json'
     if graph_info_path.exists():
         try:
-            with open(graph_info_path, 'r') as f:
+            with open(graph_info_path) as f:
                 graph_info = json.load(f)
             sites_info = graph_info.get('sites', {})
 
             all_nodes = []
-            for key, node_info in sites_info.items():
+            for _key, node_info in sites_info.items():
                 site = node_info.get('site')
                 sub = node_info.get('sub')
                 if site is not None and sub is not None:
                     all_nodes.append((site, sub))
             all_nodes.sort(key=lambda x: (x[0], x[1]))  # Sort by (site, sub)
 
-            grouped: Dict[Any, List[int]] = {}
-            for idx, (site, sub) in enumerate(all_nodes):
+            grouped: dict[Any, list[int]] = {}
+            for idx, (site, _sub) in enumerate(all_nodes):
                 if idx < N:
                     grouped.setdefault(site, []).append(idx)
             # Each group is already ordered by ascending sub, so sub==1 (the
             # reference) is first.
             site_groups = [grouped[s] for s in sorted(grouped.keys())]
-        except Exception:
+        except (OSError, ValueError, AttributeError, TypeError):
             site_groups = []
 
     if not site_groups:

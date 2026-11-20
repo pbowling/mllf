@@ -16,8 +16,8 @@ import logging
 import os
 import shutil
 import tarfile
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional
 
 
 log = logging.getLogger(__name__)
@@ -25,7 +25,7 @@ log = logging.getLogger(__name__)
 WHEN = ('end', 'system')
 
 
-def archive_config(config: Dict) -> Optional[Dict]:
+def archive_config(config: dict) -> dict | None:
     """The config's ``archive:`` block with defaults and the archive directory
     resolved, or None when absent or ``enabled: false``."""
     cfg = config.get('archive')
@@ -70,8 +70,8 @@ def archive_directory(src: Path, dest: Path, remove: bool = False) -> Path:
     return dest
 
 
-def archive_systems(systems_cfg: Iterable[Dict], dest_dir: Path,
-                    names: Optional[Iterable[str]] = None, remove: bool = False) -> List[Path]:
+def archive_systems(systems_cfg: Iterable[dict], dest_dir: Path,
+                    names: Iterable[str] | None = None, remove: bool = False) -> list[Path]:
     """Archive each system's ``out_dir`` to ``dest_dir/<name>.tar.gz``
     (only ``names`` when given). Systems without an ``out_dir`` on disk are
     skipped; a failed archive is reported and leaves the directory in place."""

@@ -9,7 +9,6 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
@@ -39,11 +38,11 @@ log = logging.getLogger(__name__)
 
 # config
 
-def load_training_config(config_path: str) -> Dict:
+def load_training_config(config_path: str) -> dict:
     """The workflow config with hindsight defaults filled in; in deploy mode
     the trained model becomes the starting point. Raises on an invalid
     mode or deploy setup."""
-    with open(config_path, 'r') as f:
+    with open(config_path) as f:
         config = with_hindsight_defaults(yaml.safe_load(f))
     log.info(f"Loaded config from {config_path}")
     mode = config.get('mode', 'train')
@@ -57,7 +56,7 @@ def load_training_config(config_path: str) -> Dict:
     return config
 
 
-def _check_deploy(config: Dict) -> None:
+def _check_deploy(config: dict) -> None:
     deploy_cfg = config.get('deploy') or {}
     bc = config.get('bandit') or {}
     if not (config.get('curriculum') or {}).get('enabled'):
@@ -82,7 +81,7 @@ def _check_deploy(config: Dict) -> None:
 
 # combo pool
 
-def _effective_max_subs(sys_entry: Dict, default_max: int, large_site_threshold: int,
+def _effective_max_subs(sys_entry: dict, default_max: int, large_site_threshold: int,
                         large_site_max_subs: int) -> int:
     """max_subs_per_site for a system's new manifest: its own key, else
     reduced for a site with more than ``large_site_threshold`` substituents."""
@@ -98,7 +97,7 @@ def _effective_max_subs(sys_entry: Dict, default_max: int, large_site_threshold:
     return default_max
 
 
-def build_manifests(config: Dict, systems_cfg: List[Dict]) -> Tuple[Dict[str, Dict], List[str]]:
+def build_manifests(config: dict, systems_cfg: list[dict]) -> tuple[dict[str, dict], list[str]]:
     """Every system's manifest (loaded, or created: small systems in
     parallel, large ones one at a time to bound memory). Returns
     (combo path -> system entry, all combo paths in system order)."""
@@ -116,10 +115,10 @@ def build_manifests(config: Dict, systems_cfg: List[Dict]) -> Tuple[Dict[str, Di
     if max_combos is not None:
         log.debug(f"  max_combos_per_system : {max_combos:,} (paths loaded per system)")
 
-    results: Dict[int, Dict] = {}
-    eff_max: Dict[int, int] = {}
-    small: List[tuple] = []     # (idx, sys_entry): estimated combos < threshold
-    large: List[tuple] = []     # (idx, sys_entry, estimate)
+    results: dict[int, dict] = {}
+    eff_max: dict[int, int] = {}
+    small: list[tuple] = []     # (idx, sys_entry): estimated combos < threshold
+    large: list[tuple] = []     # (idx, sys_entry, estimate)
     for i, sys_entry in enumerate(systems_cfg):
         if (Path(sys_entry['input_dir']) / 'manifest.txt').exists():
             results[i] = build_system_manifest(sys_entry, max_combos=max_combos, seed=seed)
@@ -153,8 +152,8 @@ def build_manifests(config: Dict, systems_cfg: List[Dict]) -> Tuple[Dict[str, Di
             results[i] = create_and_load_system_manifest(sys_entry, max_subs_per_site=eff_max[i],
                                                          max_combos=max_combos, seed=seed)
 
-    combo_system_map: Dict[str, Dict] = {}
-    all_combos: List[str] = []
+    combo_system_map: dict[str, dict] = {}
+    all_combos: list[str] = []
     for i in range(len(systems_cfg)):
         for line in results[i]['log']:
             log.debug('%s', line)
@@ -165,12 +164,12 @@ def build_manifests(config: Dict, systems_cfg: List[Dict]) -> Tuple[Dict[str, Di
     return combo_system_map, all_combos
 
 
-def build_all_combo_sets(config: Dict, systems_cfg: List[Dict], combo_system_map: Dict[str, Dict],
-                         explicit_combos: Dict[str, Dict]) -> Dict[str, Dict[str, List[str]]]:
+def build_all_combo_sets(config: dict, systems_cfg: list[dict], combo_system_map: dict[str, dict],
+                         explicit_combos: dict[str, dict]) -> dict[str, dict[str, list[str]]]:
     """Systems' ``combo_sets:`` (e.g. ALF's substituent groups and their
     pairs), selected by a stage's ``combo_set:``. They are in no manifest:
     their infos go into ``explicit_combos`` so the dirs can be created."""
-    by_system: Dict[str, Dict[str, List[str]]] = {}
+    by_system: dict[str, dict[str, list[str]]] = {}
     for sys_entry in systems_cfg:
         if not sys_entry.get('combo_sets'):
             continue
@@ -186,7 +185,8 @@ def build_all_combo_sets(config: Dict, systems_cfg: List[Dict], combo_system_map
     return by_system
 
 
-def print_curriculum(curriculum_cfg: Dict) -> None:
+def print_curriculum(curriculum_cfg: dict) -> None:
+    """Log the curriculum's stages (nothing if it is off)."""
     if not curriculum_cfg.get('enabled', False):
         return
     stages = curriculum_cfg.get('stages', [])
@@ -203,7 +203,7 @@ def print_curriculum(curriculum_cfg: Dict) -> None:
 NUM_BIAS_TYPES = len(BIAS_DIMS)   # linear, quadratic, skew, end
 
 
-def build_policy(config: Dict, device: str, bayesian_default: bool = False) -> UnimolPolicy:
+def build_policy(config: dict, device: str, bayesian_default: bool = False) -> UnimolPolicy:
     """The UnimolPolicy a workflow config describes (the unimol.* inputs, with
     ``UNIMOL_DEFAULTS``, must match the pretrained model's)."""
     policy_cfg = config.get('training', {}).get('policy', {})
@@ -220,7 +220,7 @@ def build_policy(config: Dict, device: str, bayesian_default: bool = False) -> U
     ).to(device)
 
 
-def freeze_heads(policy: UnimolPolicy, names: List[str]) -> None:
+def freeze_heads(policy: UnimolPolicy, names: list[str]) -> None:
     """No online gradient for these bias heads (training.policy.freeze_heads)."""
     if not names:
         return
@@ -241,11 +241,12 @@ def make_rl_optimizer(policy: UnimolPolicy, lr: float):
 
 def make_scheduler(opt):
     # no verbose= (removed in PyTorch 2.7); the training loop logs each LR change
+    """Halve the learning rate when the reward has not improved for 3 epochs."""
     return torch.optim.lr_scheduler.ReduceLROnPlateau(opt, mode='max', factor=0.5, patience=3,
                                                       min_lr=1e-7)
 
 
-def make_context_baseline(train_cfg: Dict, algorithm: str, system_to_idx: Dict[str, int],
+def make_context_baseline(train_cfg: dict, algorithm: str, system_to_idx: dict[str, int],
                           device: str):
     """REINFORCE's context-dependent baseline (training.context_baseline),
     or (None, None). It judges an action against what is typical for that
@@ -270,13 +271,13 @@ def make_context_baseline(train_cfg: Dict, algorithm: str, system_to_idx: Dict[s
     return net, opt
 
 
-def policy_weights(checkpoint: Dict):
+def policy_weights(checkpoint: dict):
     """Policy weights from a pretraining checkpoint ('policy_state') or an
     online-training one ('policy_state_dict'); None if neither."""
     return checkpoint.get('policy_state') or checkpoint.get('policy_state_dict')
 
 
-def check_pretrain_inputs(config: Dict, pretrain_path: Optional[str]) -> None:
+def check_pretrain_inputs(config: dict, pretrain_path: str | None) -> None:
     """The model's node inputs must be built the same way online: the config's
     unimol settings (defaults filled in) against the model's
     pretrain_metadata.json. A key the metadata lacks predates it and was off
@@ -301,6 +302,7 @@ def check_pretrain_inputs(config: Dict, pretrain_path: Optional[str]) -> None:
 
 
 def load_pretrained(policy: UnimolPolicy, pretrain_path: str, device: str) -> None:
+    """Load a pretrained checkpoint's weights into ``policy``, warning on a partial match."""
     log.info(f"Loading pretrained policy from {pretrain_path}")
     checkpoint = torch.load(pretrain_path, map_location=device, weights_only=False)
     if policy_weights(checkpoint) is not None:
@@ -316,7 +318,7 @@ def load_pretrained(policy: UnimolPolicy, pretrain_path: str, device: str) -> No
 
 
 def restore(policy, rl_optimizer, baseline_net, baseline_optimizer, checkpoint_dir: Path,
-            pretrain_path: Optional[str], device: str) -> Tuple[int, Optional[int]]:
+            pretrain_path: str | None, device: str) -> tuple[int, int | None]:
     """Resume from the latest checkpoint_*.pt in checkpoint_dir, else start
     from the pretrained model. Returns (start epoch, saved stage index)."""
     checkpoints = sorted(checkpoint_dir.glob('checkpoint_*.pt')) if checkpoint_dir.exists() else []
@@ -360,7 +362,7 @@ def restore(policy, rl_optimizer, baseline_net, baseline_optimizer, checkpoint_d
 
 # validation set
 
-def _draw_per_system(by_sys: Dict[str, List[str]], k_per_system: int) -> List[str]:
+def _draw_per_system(by_sys: dict[str, list[str]], k_per_system: int) -> list[str]:
     """Seeded draw of k combos per system (leaving each at least one)."""
     out = []
     for name in sorted(by_sys, key=str):
@@ -372,19 +374,19 @@ def _draw_per_system(by_sys: Dict[str, List[str]], k_per_system: int) -> List[st
     return out
 
 
-def _by_system(combos, combo_system_map) -> Dict[str, List[str]]:
-    out: Dict[str, List[str]] = {}
+def _by_system(combos, combo_system_map) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
     for c in combos:
         out.setdefault(combo_system_map.get(c, {}).get('name'), []).append(c)
     return out
 
 
-def choose_validation(config: Dict, *, deploy: bool, start_epoch: int, num_epochs: int,
-                      active: List[str], train_combos: List[str],
-                      combo_system_map: Dict[str, Dict],
-                      combo_sets_by_system: Dict[str, Dict[str, List[str]]], curriculum_cfg: Dict,
+def choose_validation(config: dict, *, deploy: bool, start_epoch: int, num_epochs: int,
+                      active: list[str], train_combos: list[str],
+                      combo_system_map: dict[str, dict],
+                      combo_sets_by_system: dict[str, dict[str, list[str]]], curriculum_cfg: dict,
                       curriculum_enabled: bool, seed: int,
-                      path: Path) -> Tuple[List[str], List[str]]:
+                      path: Path) -> tuple[list[str], list[str]]:
     """The held-out validation combos (persisted to ``path`` so a resumed run
     keeps them) and the training pool without them.
 
@@ -426,7 +428,7 @@ def choose_validation(config: Dict, *, deploy: bool, start_epoch: int, num_epoch
         log.info(f"Held-out validation set: {per_system} per system, {len(validation)} combos "
                  f"over {len(by_sys)} system(s) (excluded from training pool)")
     elif fresh and fixed_file:
-        with open(fixed_file, 'r') as f:
+        with open(fixed_file) as f:
             fixed = json.load(f)
         pool_set = set(active)
         validation = [c for c in fixed if c in pool_set]
@@ -450,7 +452,7 @@ def choose_validation(config: Dict, *, deploy: bool, start_epoch: int, num_epoch
         return _fraction_validation(config, active, path)
     elif path.exists():
         try:
-            with open(path, 'r') as f:
+            with open(path) as f:
                 validation = json.load(f)
             held = set(validation)
             active = [c for c in active if c not in held]
@@ -469,8 +471,8 @@ def choose_validation(config: Dict, *, deploy: bool, start_epoch: int, num_epoch
     return validation, [c for c in active if c not in held]
 
 
-def _fraction_validation(config: Dict, active: List[str],
-                         path: Path) -> Tuple[List[str], List[str]]:
+def _fraction_validation(config: dict, active: list[str],
+                         path: Path) -> tuple[list[str], list[str]]:
     """validation_fraction of the pool, capped by the first progression
     stage's combo budget (at least 10, at most max(100, budget x fraction))."""
     frac = config.get('validation_fraction', 0.1)
@@ -494,6 +496,7 @@ def _fraction_validation(config: Dict, active: List[str],
 
 
 def check_algorithm(bandit: BanditConfig, use_bayesian_heads: bool) -> None:
+    """Reject an unknown bandit algorithm; warn on Bayesian heads nothing will train."""
     if bandit.algorithm not in BANDIT_ALGORITHMS:
         raise ValueError(f"bandit.algorithm must be one of {BANDIT_ALGORITHMS}, "
                          f"got {bandit.raw.get('algorithm')!r}")

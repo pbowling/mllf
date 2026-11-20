@@ -8,7 +8,6 @@ import math
 import random
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Dict, List, Optional
 
 import numpy as np
 import yaml
@@ -25,7 +24,7 @@ log = logging.getLogger(__name__)
 
 
 def filter_best_runs_per_system(
-        runs: List[Dict], reward_config: Optional[Dict] = None) -> List[Dict]:
+        runs: list[dict], reward_config: dict | None = None) -> list[dict]:
     """Filter runs to keep only the best run per unique system.
 
     Groups runs by their dataset (pretraining parent directory) and keeps only the
@@ -103,7 +102,7 @@ def filter_best_runs_per_system(
                 graph_info_path = run_dir / 'graph_info.json'
                 if graph_info_path.exists():
                     try:
-                        with open(graph_info_path, 'r') as f:
+                        with open(graph_info_path) as f:
                             graph_info = json.load(f)
                         if 'sites' in graph_info:
                             # Count substituents per site from graph_info
@@ -146,7 +145,7 @@ def filter_best_runs_per_system(
     return best_runs
 
 
-def compute_coefficient_statistics(runs: List[Dict]) -> Dict[str, Dict[str, float]]:
+def compute_coefficient_statistics(runs: list[dict]) -> dict[str, dict[str, float]]:
     """Compute mean and std dev for each bias coefficient type across all runs.
 
     Args:
@@ -181,7 +180,7 @@ def compute_coefficient_statistics(runs: List[Dict]) -> Dict[str, Dict[str, floa
 
         try:
             # Load bias coefficients
-            with open(variables_path, 'r') as f:
+            with open(variables_path) as f:
                 content = f.read()
 
             # Extract YAML
@@ -217,7 +216,8 @@ def compute_coefficient_statistics(runs: List[Dict]) -> Dict[str, Dict[str, floa
                         if isinstance(row, list):
                             coeff_values[key].extend([abs(float(x)) for x in row if x != 0.0])
 
-        except Exception:
+        except Exception as err:
+            log.debug(f"Coefficient statistics skip {variables_path}: {err}")
             continue
 
     # Compute statistics
@@ -253,10 +253,10 @@ def compute_coefficient_statistics(runs: List[Dict]) -> Dict[str, Dict[str, floa
 
 
 def filter_runs_by_coefficient_range(
-    runs: List[Dict],
+    runs: list[dict],
     n_std: float = 3.0,
     min_runs_to_compute_stats: int = 10
-) -> List[Dict]:
+) -> list[dict]:
     """Filter runs to exclude those with coefficients outside statistical range.
 
     Removes runs where ANY coefficient exceeds mean +/- n_std for its type.
@@ -299,7 +299,7 @@ def filter_runs_by_coefficient_range(
 
         try:
             # Load and parse coefficients
-            with open(variables_path, 'r') as f:
+            with open(variables_path) as f:
                 content = f.read()
 
             yaml_start = content.find('bias_string = """') + len('bias_string = """')
@@ -354,7 +354,8 @@ def filter_runs_by_coefficient_range(
             else:
                 filtered_runs.append(run)
 
-        except Exception:
+        except Exception as err:
+            log.debug(f"Kept {variables_path} after a read error: {err}")
             # On error, include the run (conservative approach)
             filtered_runs.append(run)
 
@@ -374,10 +375,10 @@ def filter_runs_by_coefficient_range(
 
 
 def filter_runs_by_reward(
-    runs: List[Dict],
+    runs: list[dict],
     min_reward: float = 0.0,
-    reward_config: Optional[Dict] = None,
-) -> List[Dict]:
+    reward_config: dict | None = None,
+) -> list[dict]:
     """Filter runs by minimum reward threshold.
 
     Computes reward for each run using compute_reward_from_sim_results() and
@@ -412,7 +413,7 @@ def filter_runs_by_reward(
                 excluded_runs.append((run_dir.parent.name, run_dir.name, None, error_reason))
                 continue
 
-            with open(sim_results_path, 'r') as f:
+            with open(sim_results_path) as f:
                 sim_results = json.load(f)
 
             # Load graph_info.json to get nsubs_per_site
@@ -423,7 +424,7 @@ def filter_runs_by_reward(
                 excluded_runs.append((run_dir.parent.name, run_dir.name, None, error_reason))
                 continue
 
-            with open(graph_info_path, 'r') as f:
+            with open(graph_info_path) as f:
                 graph_info = json.load(f)
 
             # Extract nsubs_per_site from sites data (sites is a dict with block names as keys)
@@ -484,16 +485,16 @@ def filter_runs_by_reward(
         log.debug("\n  Top 10 excluded runs (by reward):")
         # Sort by reward (descending) - show the "best" of the excluded runs
         reward_excluded_sorted = sorted(reward_excluded, key=lambda x: x[2], reverse=True)
-        for system, run, reward, reason in reward_excluded_sorted[:10]:
+        for system, run, reward, _reason in reward_excluded_sorted[:10]:
             log.debug(f"    {system:30s} {run:15s} reward={reward:7.2f}")
 
     return filtered_runs
 
 
 def filter_runs_by_min_transitions(
-    runs: List[Dict],
+    runs: list[dict],
     min_transitions: int = 3,
-) -> List[Dict]:
+) -> list[dict]:
     """Filter runs by minimum transitions on the worst site.
 
     Reads the ``transitions`` dict from each run's ``simulation_results.json``
@@ -574,7 +575,7 @@ def filter_runs_by_min_transitions(
     return filtered_runs
 
 
-def extract_site_number(block_id: str, block_data: Dict) -> int:
+def extract_site_number(block_id: str, block_data: dict) -> int:
     """Extract site number from block data, handling missing 'site' key.
 
     Some multi-site systems have graph_info.json blocks without the 'site' key.
@@ -613,12 +614,22 @@ def extract_site_number(block_id: str, block_data: Dict) -> int:
         f"Cannot extract site number from block_id '{block_id}' and block_data has no 'site' key")
 
 
+# Upper bounds for negative buckets; the implicit lower bound of the first
+# bucket is -inf.  For a reward r < 0 we assign it to the first bucket
+# whose upper bound satisfies r <= upper_bound.
+BUCKET_UPPER_BOUNDS = [-50, -40, -30, -20, -10, 0]
+
+
+# Upper bounds for the positive-reward buckets, reported but not sampled.
+POS_BUCKET_UPPER_BOUNDS = [10, 20, 30, 40, 50, math.inf]
+
+
 def sample_runs_stratified_negative(
-    runs: List[Dict],
+    runs: list[dict],
     fraction_per_bucket: float = 0.55,
     seed: int = 42,
-    reward_config: Optional[Dict] = None,
-) -> List[Dict]:
+    reward_config: dict | None = None,
+) -> list[dict]:
     """Keep all positive-reward runs and sample negative-reward buckets with a
     quadratic ramp: the worst bucket ((-inf, -50]) keeps 0% and the best
     negative bucket ((-10, 0)) keeps ``fraction_per_bucket``.  Intermediate
@@ -643,16 +654,12 @@ def sample_runs_stratified_negative(
     Returns:
         Filtered + sampled list of runs.
     """
-    # Upper bounds for negative buckets; the implicit lower bound of the first
-    # bucket is -inf.  For a reward r < 0 we assign it to the first bucket
-    # whose upper bound satisfies r <= upper_bound.
-    BUCKET_UPPER_BOUNDS = [-50, -40, -30, -20, -10, 0]
 
     log.debug(f"Stratified Negative Sampling  (max_fraction={fraction_per_bucket:.0%}, quadratic "
               "ramp)")
 
     # Compute reward for every run -----------------------------------------
-    scored: List[tuple] = []  # (reward, run_dict)
+    scored: list[tuple] = []  # (reward, run_dict)
     n_error = 0
     error_log = []  # Track errors for detailed reporting
 
@@ -682,7 +689,7 @@ def sample_runs_stratified_negative(
                 error_log.append((str(run_dir), "empty_sites_dict"))
                 continue
 
-            site_counts: Dict = {}
+            site_counts: dict = {}
             for block_id, block_data in sites.items():
                 s = extract_site_number(block_id, block_data)
                 site_counts[s] = site_counts.get(s, 0) + 1
@@ -701,7 +708,7 @@ def sample_runs_stratified_negative(
         log.debug(f"  Skipped (scoring error): {n_error:,}")
         # Print top error types
         error_types = {}
-        for run_path, error_msg in error_log:
+        for _run_path, error_msg in error_log:
             if ":" in error_msg:
                 error_type = error_msg.split(":")[0]
             else:
@@ -724,7 +731,7 @@ def sample_runs_stratified_negative(
 
     # Separate positive runs (kept in full) and bucket negative ones ---------
     positive_runs = [r for rew, r in scored if rew >= 0]
-    buckets: Dict[int, List[Dict]] = {i: [] for i in range(len(BUCKET_UPPER_BOUNDS))}
+    buckets: dict[int, list[dict]] = {i: [] for i in range(len(BUCKET_UPPER_BOUNDS))}
     for rew, r in scored:
         if rew >= 0:
             continue
@@ -746,7 +753,7 @@ def sample_runs_stratified_negative(
     # Intermediate buckets: fraction = max x (i / (N-1))^2
     n_buckets = len(BUCKET_UPPER_BOUNDS)
     rng = random.Random(seed)
-    sampled_negative: List[Dict] = []
+    sampled_negative: list[dict] = []
     log.debug(f"\n  {'Bucket':<18} {'Fraction':>8} {'Available':>10} {'Sampled':>9}")
     log.debug(f"  {'-' * 18} {'-' * 8} {'-' * 10} {'-' * 9}")
     for i, label in enumerate(bucket_labels):
@@ -766,8 +773,7 @@ def sample_runs_stratified_negative(
     result = positive_runs + sampled_negative
 
     # Positive bucket breakdown for visibility
-    POS_BUCKET_UPPER_BOUNDS = [10, 20, 30, 40, 50, math.inf]
-    pos_buckets: Dict[int, int] = {i: 0 for i in range(len(POS_BUCKET_UPPER_BOUNDS))}
+    pos_buckets: dict[int, int] = {i: 0 for i in range(len(POS_BUCKET_UPPER_BOUNDS))}
     for rew, _ in scored:
         if rew < 0:
             continue
@@ -795,8 +801,8 @@ def sample_runs_stratified_negative(
     return result
 
 
-def cap_runs_per_combo(runs: List[Dict], max_runs: int, exempt_ns: Optional[float] = 5.0,
-                       reward_config: Optional[Dict] = None) -> List[Dict]:
+def cap_runs_per_combo(runs: list[dict], max_runs: int, exempt_ns: float | None = 5.0,
+                       reward_config: dict | None = None) -> list[dict]:
     """Keep at most ``max_runs`` runs of each combo (the run directory's parent).
 
     Online training repeats a combo every epoch and ALF's short runs repeat a
@@ -809,7 +815,7 @@ def cap_runs_per_combo(runs: List[Dict], max_runs: int, exempt_ns: Optional[floa
     """
     rc = reward_config or {}
     kwargs = reward_kwargs(rc)
-    by_combo: Dict[Path, List[int]] = defaultdict(list)
+    by_combo: dict[Path, list[int]] = defaultdict(list)
     exempt = 0
     for i, run in enumerate(runs):
         ns = (run.get('sim_results') or {}).get('simulated_ns')
@@ -828,11 +834,12 @@ def cap_runs_per_combo(runs: List[Dict], max_runs: int, exempt_ns: Optional[floa
         nsubs = (run.get('metadata') or {}).get('nsubs_per_site')
         try:
             r = compute_reward_from_sim_results(run['sim_results'], len(nsubs), nsubs, **kwargs)
-        except Exception:
+        except Exception as err:
+            log.debug(f"No reward for run {i}: {err}")
             r = -math.inf
         return (not passed, -r)
 
-    keep = set(i for i, run in enumerate(runs)) - {i for idx in by_combo.values() for i in idx}
+    keep = {i for i, run in enumerate(runs)} - {i for idx in by_combo.values() for i in idx}
     n_capped = 0
     for idx in by_combo.values():
         if len(idx) <= max_runs:
@@ -845,11 +852,11 @@ def cap_runs_per_combo(runs: List[Dict], max_runs: int, exempt_ns: Optional[floa
     return [run for i, run in enumerate(runs) if i in keep]
 
 
-def select_runs(runs: List[Dict], opts, reward_config: Dict) -> Optional[List[Dict]]:
+def select_runs(runs: list[dict], opts, reward_config: dict) -> list[dict] | None:
     """Apply the run filters of ``PretrainOptions`` in order; None (after
     logging why) when no run is left. The details of each filter go to the
     log file; the console gets one line per filter."""
-    def kept(name: str, before: int, after: List[Dict]) -> bool:
+    def kept(name: str, before: int, after: list[dict]) -> bool:
         log.info(f"  {name}: kept {len(after)} of {before} runs")
         if not after:
             log.error(f"Error: no runs left after the {name}")

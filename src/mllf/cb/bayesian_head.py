@@ -16,7 +16,6 @@ the posterior via ridge-regression-style rank-k updates.
 
 Reference: Riquelme, Tucker & Snoek, "Deep Bayesian Bandits Showdown" (2018).
 """
-from typing import Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -76,7 +75,7 @@ class BayesianLinearHead(nn.Module):
     # Inference
     # ------------------------------------------------------------------
 
-    def predict(self, z: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    def predict(self, z: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Posterior predictive mean and variance for each row of ``z``.
 
         Args:
@@ -144,7 +143,7 @@ class BayesianLinearHead(nn.Module):
     # ------------------------------------------------------------------
 
     def update(self, z: torch.Tensor, r: torch.Tensor,
-               weights: Optional[torch.Tensor] = None) -> None:
+               weights: torch.Tensor | None = None) -> None:
         """Fold a batch of ``(z, r)`` observations into the posterior in closed form.
 
         Args:
@@ -188,7 +187,7 @@ class BayesianLinearHead(nn.Module):
         self.noise_var.fill_(max(float(sigma2), 1e-6))
 
     def seed_mean(self, weight: torch.Tensor, bias: float = 0.0,
-                  prior_precision: Optional[float] = None,
+                  prior_precision: float | None = None,
                   precision_floor: float = 1e-6) -> None:
         """Warm-start the posterior mean from a pretrained ``nn.Linear(feat_dim, 1)``.
 

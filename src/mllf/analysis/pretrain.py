@@ -28,8 +28,8 @@ summarizes the model, its accuracy and the data.
 import logging
 import re
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Dict, Optional, Sequence
 
 import numpy as np
 
@@ -44,9 +44,9 @@ FIGURES = ('parity_all', 'parity_systems', 'embedding_pca', 'embedding_pca_famil
 DEFAULT_FIGURES = FIGURES[:-1]
 
 
-def analyze_pretrain(model_dir: Path, out_dir, model: Optional[str] = None,
-                     config_path: Optional[str] = None, device: Optional[str] = None,
-                     max_runs: Optional[int] = 10, only: Optional[Sequence[str]] = None,
+def analyze_pretrain(model_dir: Path, out_dir, model: str | None = None,
+                     config_path: str | None = None, device: str | None = None,
+                     max_runs: int | None = 10, only: Sequence[str] | None = None,
                      workers: int = 8, rescan: bool = False, fmt: str = 'png',
                      grayscale: bool = False, dataset_stats: bool = False,
                      similarity_full: bool = False) -> Path:
@@ -158,7 +158,7 @@ def metric_table(scored, by: str):
     return pd.DataFrame(rows)
 
 
-def _cached_manifest_stats(model_dir: Path, cache: Path, workers: int, rescan: bool) -> Dict:
+def _cached_manifest_stats(model_dir: Path, cache: Path, workers: int, rescan: bool) -> dict:
     from mllf.analysis.common import load_cache, save_cache
     manifest = model_dir / 'pretraining_manifest.json'
     key = (str(manifest.resolve()), manifest.stat().st_mtime)
@@ -177,7 +177,7 @@ def _count_runs(d: Path) -> int:
         return -1
 
 
-def manifest_stats(model_dir: Path, workers: int = 8) -> Dict:
+def manifest_stats(model_dir: Path, workers: int = 8) -> dict:
     """Runs per dataset, substituents and sites per run, from the manifest's
     directory names and run subdirectories (no run files are read)."""
     import concurrent.futures
@@ -203,6 +203,7 @@ def manifest_stats(model_dir: Path, workers: int = 8) -> Dict:
 
 
 def report_text(data, df, scored, by_family, by_system, near, stats, out: Output) -> str:
+    """The text report of a pretrained-model analysis."""
     from mllf.analysis.pretrain_data import BIASES
     from mllf.analysis.pretrain_plots import metrics
     st = data['settings']

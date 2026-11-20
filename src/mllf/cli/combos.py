@@ -10,6 +10,7 @@ DESCRIPTION = "Generate combination directories from site_sub files"
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the ``mllf combos`` arguments to ``parser``."""
     parser.add_argument('input_dir', type=Path,
                         help='Directory containing site{n}_sub{m}.* files')
     parser.add_argument('--out', '-o', dest='out_dir', type=Path, default=Path('combos'),
@@ -35,6 +36,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def run(args: argparse.Namespace) -> None:
+    """Run ``mllf combos`` with the parsed ``args``."""
     from mllf.file_handling.generate_combinations import (
         archive_combo_dirs,
         create_combination_dirs,
@@ -56,6 +58,7 @@ def run(args: argparse.Namespace) -> None:
 
 
 def main(argv=None):
+    """Parse ``argv`` (default: the command line) and run ``mllf combos``."""
     from mllf.cli.common import run_command
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     add_arguments(parser)

@@ -585,7 +585,7 @@ def test_max_subs_per_site_limit():
     assert len(sub5_as_anchor) > 0, "Sub 5 should be able to serve as anchor"
 
     # Should have combinations of size 2 and 3
-    sizes = sorted(set(len(subs) for subs in subs_lists))
+    sizes = sorted({len(subs) for subs in subs_lists})
     assert sizes == [2, 3], f"Should have combinations of size 2 and 3, got {sizes}"
 
     # Verify a few specific expected combinations exist

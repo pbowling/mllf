@@ -18,7 +18,7 @@ import re
 import sys
 from multiprocessing import Pool
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import yaml
 
@@ -46,7 +46,7 @@ log = logging.getLogger(__name__)
 log = logging.getLogger(__name__)
 
 
-def find_run_directories(base_path: Path) -> List[Path]:
+def find_run_directories(base_path: Path) -> list[Path]:
     """Find completed runs under a direct or generated-combo dataset root.
 
     Supports ``run*/`` and ``comb_*/run_*/`` layouts; excludes failed or
@@ -90,8 +90,8 @@ def find_run_directories(base_path: Path) -> List[Path]:
 
 def parse_bias_from_py(
     variables_file: Path,
-    prep_dir: Optional[Path] = None,
-) -> Dict[str, Any]:
+    prep_dir: Path | None = None,
+) -> dict[str, Any]:
     """Parse bias coefficients from variables*.py file.
 
     Delegates to :func:`~mllf.file_handling.read_bias_coeff.read_bias_coeff`
@@ -120,7 +120,7 @@ def parse_bias_from_py(
 
     # Keep only the matrix keys and topology metadata; discard lams/cs/xs/ss
     # scalar subdicts that bloat stored files.
-    result: Dict[str, Any] = {}
+    result: dict[str, Any] = {}
     for key in ('b', 'c', 'x', 's', '_nsubs_per_site'):
         if key in raw:
             result[key] = raw[key]
@@ -131,7 +131,7 @@ def parse_bias_from_py(
     return result
 
 
-def parse_bias_from_inp(variables_file: Path) -> Dict[str, Any]:
+def parse_bias_from_inp(variables_file: Path) -> dict[str, Any]:
     """Parse bias coefficients from variables*.inp file (old format).
 
     Old format has individual coefficient entries like:
@@ -284,7 +284,7 @@ def convert_to_json_serializable(data: Any) -> Any:
         return data
 
 
-def parse_output_file(output_file: Path, run_dir: Path) -> Dict[str, Any]:
+def parse_output_file(output_file: Path, run_dir: Path) -> dict[str, Any]:
     """Parse population and transition data from output file.
 
     Uses existing file_handling utilities to parse CHARMM output.
@@ -332,14 +332,14 @@ PROFILE_FIELDS = (('barrier_pairs', 'barrier'), ('skew_pairs', 'skew'), ('end_pa
                   ('transition_pairs', 'transitions'))
 
 
-def _profile_fields(profile: Dict[Tuple[int, int], Dict[str, Optional[float]]]) -> Dict[str, Dict]:
+def _profile_fields(profile: dict[tuple[int, int], dict[str, float | None]]) -> dict[str, dict]:
     """simulation_results.json fields: 'barrier_pairs', 'skew_pairs', 'end_pairs' and
     'transition_pairs' (per-pair transitions at the λ >= 0.99 cutoff)."""
     return {field: {f"{lo}_{hi}": vals[key] for (lo, hi), vals in profile.items()}
             for field, key in PROFILE_FIELDS}
 
 
-def _backfill_profile_one(sim_path: Path, dry_run: bool, overwrite: bool) -> Tuple[str, str]:
+def _backfill_profile_one(sim_path: Path, dry_run: bool, overwrite: bool) -> tuple[str, str]:
     """Backfill one run's λ-profile fields. Returns (status, message)."""
     run_dir = sim_path.parent
     try:
@@ -377,12 +377,12 @@ def _backfill_profile_one(sim_path: Path, dry_run: bool, overwrite: bool) -> Tup
     return 'updated', f"{run_dir}: {n_ok}/{len(fields['barrier_pairs'])} pairs with a barrier"
 
 
-def _backfill_profile_task(args) -> Tuple[str, str]:
+def _backfill_profile_task(args) -> tuple[str, str]:
     return _backfill_profile_one(*args)
 
 
 def backfill_barrier_pairs(pretraining_root: Path, dry_run: bool = False,
-                           overwrite: bool = False, workers: int = 1) -> Tuple[int, int]:
+                           overwrite: bool = False, workers: int = 1) -> tuple[int, int]:
     """Add per-pair lambda-profile signals to existing simulation_results.json files.
 
     Mirrors ``backfill_ddg_pairs``. Writes 'barrier_pairs', 'skew_pairs' and
@@ -441,7 +441,7 @@ def backfill_barrier_pairs(pretraining_root: Path, dry_run: bool = False,
     return counts['updated'], n_skipped
 
 
-def _source_variables_format(run_dir: Path) -> Optional[str]:
+def _source_variables_format(run_dir: Path) -> str | None:
     """'py' or 'inp' for the variables file the collector would have read from
     this run's source (``metadata.json`` -> ``source_run_dir``), else None."""
     metadata_path = run_dir / 'metadata.json'
@@ -462,7 +462,7 @@ def _source_variables_format(run_dir: Path) -> Optional[str]:
     return None
 
 
-def fix_inp_nonlinear_signs(pretraining_root: Path, dry_run: bool = False) -> Tuple[int, int, int]:
+def fix_inp_nonlinear_signs(pretraining_root: Path, dry_run: bool = False) -> tuple[int, int, int]:
     """Correct c/x/s signs in runs collected from variables*.inp before the fix.
 
     ``parse_bias_from_inp`` used to copy the flat cs/xs/ss values straight into
@@ -479,7 +479,7 @@ def fix_inp_nonlinear_signs(pretraining_root: Path, dry_run: bool = False) -> Tu
         directory or its variables file could not be found.
     """
     n_fixed = n_ok = n_unresolved = 0
-    unresolved_examples: List[str] = []
+    unresolved_examples: list[str] = []
     var_files = sorted(pretraining_root.rglob('variables.py'))
     log.info(f"Found {len(var_files)} variables.py files under {pretraining_root}")
     for var_path in var_files:
@@ -522,7 +522,7 @@ def fix_inp_nonlinear_signs(pretraining_root: Path, dry_run: bool = False) -> Tu
     return n_fixed, n_ok, n_unresolved
 
 
-def backfill_ddg_pairs(pretraining_root: Path, dry_run: bool = False) -> Tuple[int, int]:
+def backfill_ddg_pairs(pretraining_root: Path, dry_run: bool = False) -> tuple[int, int]:
     """Add per-pair DDG data to existing simulation_results.json files.
 
     For each pretraining run under pretraining_root that has a
@@ -574,7 +574,7 @@ def backfill_ddg_pairs(pretraining_root: Path, dry_run: bool = False) -> Tuple[i
             continue
 
         source_path = Path(source_run_dir)
-        output_file: Optional[Path] = None
+        output_file: Path | None = None
         for candidate in (source_path / 'output.out', source_path / 'output'):
             if candidate.exists():
                 output_file = candidate
@@ -592,7 +592,7 @@ def backfill_ddg_pairs(pretraining_root: Path, dry_run: bool = False) -> Tuple[i
             n_skipped += 1
             continue
 
-        ddg_serialized: Dict[str, Optional[float]] = {
+        ddg_serialized: dict[str, float | None] = {
             f"{lo}_{hi}": val for (lo, hi), val in ddg_raw.items()
         }
 
@@ -613,7 +613,7 @@ def backfill_ddg_pairs(pretraining_root: Path, dry_run: bool = False) -> Tuple[i
     return n_updated, n_skipped
 
 
-def extract_graph_info(source_prep: Path, solvent_state: str = "unknown") -> Dict[str, Any]:
+def extract_graph_info(source_prep: Path, solvent_state: str = "unknown") -> dict[str, Any]:
     """Extract essential graph information from prep directory.
 
     Instead of copying the entire prep directory, extract only the information
@@ -661,14 +661,14 @@ _READ_RTF_RE = re.compile(r'read\s+rtf\s+append.*?/?(site(\d+)_sub(\d+))_pres\.r
 _PRES_FILE_RE = re.compile(r'^(site\d+_sub\d+)_pres\.rtf$')
 
 
-def _sequential_subs(nsubs_per_site: List[int]) -> Dict[str, List[str]]:
+def _sequential_subs(nsubs_per_site: list[int]) -> dict[str, list[str]]:
     return {
         f'site{s}': [f'site{s}_sub{i}' for i in range(1, n + 1)]
         for s, n in enumerate(nsubs_per_site, start=1)
     }
 
 
-def _split_by_site(ordered: List[str], nsubs_per_site: List[int]) -> Dict[str, List[str]]:
+def _split_by_site(ordered: list[str], nsubs_per_site: list[int]) -> dict[str, list[str]]:
     """Distribute an ordered list of master subs to MSLD sites by cumulative count."""
     result, offset = {}, 0
     for s, n in enumerate(nsubs_per_site, start=1):
@@ -677,7 +677,7 @@ def _split_by_site(ordered: List[str], nsubs_per_site: List[int]) -> Dict[str, L
     return result
 
 
-def _master_sub_atoms(prep_dir: Path) -> Dict[str, set]:
+def _master_sub_atoms(prep_dir: Path) -> dict[str, set]:
     """Atom names of each master substituent: {'site1_sub3': {'C040', ...}}."""
     atoms = {}
     for p in prep_dir.glob('site*_sub*_pres.rtf'):
@@ -693,7 +693,7 @@ def _master_sub_atoms(prep_dir: Path) -> Dict[str, set]:
     return atoms
 
 
-def _block_selections(lines) -> List[set]:
+def _block_selections(lines) -> list[set]:
     """Atom-name sets of the MSLD substituent blocks, in block order.
 
     Reads ``define siteS_subJ`` selections and the ``call N sele siteS_subJ``
@@ -703,8 +703,8 @@ def _block_selections(lines) -> List[set]:
     order, define the bias numbering; the selection labels are local names.
     Returns [] if either part is missing.
     """
-    defines: Dict[str, set] = {}
-    calls: Dict[int, str] = {}
+    defines: dict[str, set] = {}
+    calls: dict[int, str] = {}
     current = None
     for raw in lines:
         line = _ECHO_PREFIX_RE.sub('', raw).strip()
@@ -730,8 +730,8 @@ def _block_selections(lines) -> List[set]:
     return [defines.get(label, set()) for _, label in sorted(calls.items())]
 
 
-def _map_selections_to_masters(selections: List[set],
-                               master_atoms: Dict[str, set]) -> Optional[List[str]]:
+def _map_selections_to_masters(selections: list[set],
+                               master_atoms: dict[str, set]) -> list[str] | None:
     """Master sub for each block selection: the one defining most of its atoms.
 
     Atoms not in any substituent RTF (lone pairs added by lpsites) are ignored.
@@ -756,8 +756,8 @@ def _map_selections_to_masters(selections: List[set],
 def parse_active_subs_from_output(
     output_file: Path,
     prep_dir: Path,
-    nsubs_per_site: List[int],
-) -> Optional[Dict[str, List[str]]]:
+    nsubs_per_site: list[int],
+) -> dict[str, list[str]] | None:
     """Active substituents in bias order, from what the run actually executed.
 
     The CHARMM output echoes the substituent ``define`` selections and the
@@ -781,8 +781,8 @@ def parse_active_subs_from_output(
 
 def parse_active_subs_from_inp(
     prep_dir: Path,
-    nsubs_per_site: List[int],
-) -> Dict[str, List[str]]:
+    nsubs_per_site: list[int],
+) -> dict[str, list[str]]:
     """Parse the ordered list of active substituents from the CHARMM .inp files.
 
     Fallback for runs whose output does not echo the BLOCK setup (see
@@ -821,25 +821,25 @@ def parse_active_subs_from_inp(
 
     master_atoms = _master_sub_atoms(prep_dir)
     total = sum(nsubs_per_site)
-    tiers: List[List[Tuple[str, Dict[str, List[str]]]]] = [[], [], []]
+    tiers: list[list[tuple[str, dict[str, list[str]]]]] = [[], [], []]
     for inp_file in inp_candidates:
         try:
             lines = inp_file.read_text(errors='ignore').splitlines()
-        except Exception:
+        except OSError:
             continue
         selections = _block_selections(lines)
         if len(selections) == total:
             ordered = _map_selections_to_masters(selections, master_atoms)
             if ordered:
                 tiers[0].append((inp_file.name, _split_by_site(ordered, nsubs_per_site)))
-        reads: List[Tuple[int, str]] = []
+        reads: list[tuple[int, str]] = []
         for line in lines:
             if line.lstrip().startswith('!'):
                 continue
             m = _READ_RTF_RE.search(line)
             if m:
                 reads.append((int(m.group(2)), m.group(1)))
-        by_site: Dict[int, List[str]] = {}
+        by_site: dict[int, list[str]] = {}
         for site_num, master in reads:
             by_site.setdefault(site_num, []).append(master)
         if all(len(by_site.get(s, [])) == n for s, n in enumerate(nsubs_per_site, start=1)) \
@@ -860,7 +860,7 @@ def parse_active_subs_from_inp(
     return _sequential_subs(nsubs_per_site)
 
 
-def _parse_nsubs_from_mapping(mapping_path: Path) -> Optional[List[int]]:
+def _parse_nsubs_from_mapping(mapping_path: Path) -> list[int] | None:
     """Derive nsubs_per_site from a generated-combo mapping.json file.
 
     mapping.json records how master subs were renumbered for the combo's prep.
@@ -876,7 +876,7 @@ def _parse_nsubs_from_mapping(mapping_path: Path) -> Optional[List[int]]:
     try:
         with open(mapping_path) as fh:
             entries = json.load(fh)
-        subs_per_site: Dict[int, int] = {}
+        subs_per_site: dict[int, int] = {}
         for entry in entries:
             site = entry.get('new_site')
             sub = entry.get('new_sub')
@@ -887,7 +887,7 @@ def _parse_nsubs_from_mapping(mapping_path: Path) -> Optional[List[int]]:
         if not subs_per_site:
             return None
         return [subs_per_site[s] for s in sorted(subs_per_site)]
-    except Exception:
+    except (OSError, ValueError, AttributeError):
         return None
 
 
@@ -914,9 +914,9 @@ def detect_solvent_state(run_dir: Path) -> str:
 
 def collect_run_data(
     run_dir: Path,
-    solvent_state: Optional[str] = None,
-    nsubs_per_site_override: Optional[List[int]] = None,
-) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+    solvent_state: str | None = None,
+    nsubs_per_site_override: list[int] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Collect all data from a single run directory.
 
     Handles two directory structures:
@@ -1016,7 +1016,7 @@ def collect_run_data(
     # construction downstream.  Generated-combo preps always have their RTF files
     # renamed/renumbered sequentially 1:1 with the bias-variable ordering, so
     # falling back to plain sequential naming is always correct for them.
-    def _is_fully_resolved(mapping: Dict[str, List[str]]) -> bool:
+    def _is_fully_resolved(mapping: dict[str, list[str]]) -> bool:
         return all(
             master_sub in all_rtf_sites
             for ordered_masters in mapping.values()
@@ -1034,8 +1034,8 @@ def collect_run_data(
     return bias_data, output_results, graph_info
 
 
-def rekey_graph_info(graph_info: Dict[str, Any], active_subs_ordered: Dict[str, List[str]],
-                     nsubs_per_site: List[int]) -> Dict[str, Any]:
+def rekey_graph_info(graph_info: dict[str, Any], active_subs_ordered: dict[str, list[str]],
+                     nsubs_per_site: list[int]) -> dict[str, Any]:
     """Key graph_info['sites'] by bias position (in place; returned).
 
     ``graph_info['sites']`` holds every master sub in prep/ (from
@@ -1063,11 +1063,11 @@ def rekey_graph_info(graph_info: Dict[str, Any], active_subs_ordered: Dict[str, 
 def create_pretraining_entry(
     run_dir: Path,
     output_dir: Path,
-    combo_name: Optional[str] = None,
-    solvent_state: Optional[str] = None,
-    nsubs_per_site_override: Optional[List[int]] = None,
+    combo_name: str | None = None,
+    solvent_state: str | None = None,
+    nsubs_per_site_override: list[int] | None = None,
     min_transitions: int = 0,
-) -> Optional[Path]:
+) -> Path | None:
     """Create a pretraining directory entry from a run directory.
 
     Args:
@@ -1151,7 +1151,7 @@ bias = yaml.safe_load(bias_string)
         num_sites = len(nsubs_per_site)
     else:
         # Fallback for .py format files that don't carry _nsubs_per_site
-        unique_sites = set(k.split('_')[0] for k in graph_info['sites'])
+        unique_sites = {k.split('_')[0] for k in graph_info['sites']}
         num_sites = len(unique_sites)
         num_substituents = len(graph_info['sites'])
         nsubs_per_site = []
@@ -1174,7 +1174,7 @@ bias = yaml.safe_load(bias_string)
     return entry_dir
 
 
-def _relabel_one(entry_dir: Path, dry_run: bool) -> Tuple[str, str]:
+def _relabel_one(entry_dir: Path, dry_run: bool) -> tuple[str, str]:
     """Re-derive one collected run's active substituents; rewrite graph_info.json
     if they (or the node site/master fields) differ. Returns (status, message)."""
     try:
@@ -1214,8 +1214,8 @@ def _relabel_task(args):
     return _relabel_one(*args)
 
 
-def relabel_active_subs(root: Path, datasets: Optional[List[str]] = None,
-                        dry_run: bool = False, workers: int = 1) -> Dict[str, int]:
+def relabel_active_subs(root: Path, datasets: list[str] | None = None,
+                        dry_run: bool = False, workers: int = 1) -> dict[str, int]:
     """Rewrite graph_info.json of collected runs with the substituents each run
     actually executed (``parse_active_subs_from_output``, .inp fallback).
 
@@ -1231,7 +1231,7 @@ def relabel_active_subs(root: Path, datasets: Optional[List[str]] = None,
     log.info('%s', f"Relabeling active substituents in {len(entries)} runs under {root}"
              + (" (dry run)" if dry_run else ""))
     counts = {k: 0 for k in ('relabeled', 'annotated', 'same', 'no_source', 'error')}
-    by_dataset: Dict[str, str] = {}
+    by_dataset: dict[str, str] = {}
     tasks = [(e, dry_run) for e in entries]
     if workers > 1:
         with Pool(workers) as pool:
@@ -1275,6 +1275,7 @@ Examples:
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the ``mllf collect`` arguments to ``parser``."""
     parser.add_argument(
         'base_path',
         type=Path,
@@ -1541,6 +1542,7 @@ def _run(args: argparse.Namespace):
 
 
 def main(argv=None):
+    """Parse ``argv`` (default: the command line) and run ``mllf collect``."""
     parser = argparse.ArgumentParser(description=DESCRIPTION, epilog=EPILOG,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     add_arguments(parser)

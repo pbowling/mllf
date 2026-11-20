@@ -74,6 +74,7 @@ def build_parser(command: str = None) -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    """Run the ``mllf`` command with ``argv`` (default: the command line)."""
     argv = sys.argv[1:] if argv is None else list(argv)
     command = _command_in(argv)
     parser = build_parser(command if command in COMMANDS else None)

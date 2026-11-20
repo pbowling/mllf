@@ -2,7 +2,6 @@
 the ``unimol:`` block of the pretraining config (``UnimolSettings``)."""
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
 
 from mllf.cb.policy import UNIMOL_DEFAULTS, unimol_options
 
@@ -49,15 +48,15 @@ class PretrainOptions:
     """
     epochs: int = 20
     learning_rate: float = 1e-3
-    device: Optional[str] = None
+    device: str | None = None
     use_best_only: bool = False
     filter_outliers: bool = True
     outlier_std_threshold: float = 3.0
-    min_reward_threshold: Optional[float] = None
-    min_transitions: Optional[int] = None
-    stratified_negative_fraction: Optional[float] = None
-    max_runs_per_combo: Optional[int] = None
-    cap_exempt_ns: Optional[float] = 5.0
+    min_reward_threshold: float | None = None
+    min_transitions: int | None = None
+    stratified_negative_fraction: float | None = None
+    max_runs_per_combo: int | None = None
+    cap_exempt_ns: float | None = 5.0
     patience: int = 10
     val_fraction: float = 0.0
     val_seed: int = 0
@@ -67,10 +66,10 @@ class PretrainOptions:
     bayesian_heads: bool = False
     bayesian_prior_precision: float = 1.0
     exploration_fraction: float = 0.3
-    system_emphasis: Optional[Dict[str, float]] = None
+    system_emphasis: dict[str, float] | None = None
     data_hygiene: bool = True
-    init_checkpoint: Optional[Path] = None
-    resume_checkpoint: Optional[Path] = None
+    init_checkpoint: Path | None = None
+    resume_checkpoint: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -105,12 +104,13 @@ class UnimolSettings:
     site_size_input: bool = UNIMOL_DEFAULTS['site_size_input']
     ligand_from_minimized: bool = UNIMOL_DEFAULTS['ligand_from_minimized']
     use_environment_consensus: bool = True
-    skip_unrelaxed_for_systems: List[str] = field(default_factory=list)
+    skip_unrelaxed_for_systems: list[str] = field(default_factory=list)
     cache_embeddings: bool = False
-    cache_dir: Optional[str] = None
+    cache_dir: str | None = None
 
     @classmethod
-    def from_config(cls, config: Dict) -> 'UnimolSettings':
+    def from_config(cls, config: dict) -> 'UnimolSettings':
+        """Settings from the config's ``unimol`` section, with defaults filled in."""
         u = unimol_options(config)
         return cls(
             structure_selection=u['structure_selection'].lower(),
@@ -131,7 +131,7 @@ class UnimolSettings:
         """Embeddings are the same for every run of a system (built once)."""
         return self.structure_selection in ('minimized', 'unrelaxed')
 
-    def embedding_kwargs(self) -> Dict:
+    def embedding_kwargs(self) -> dict:
         """Keyword arguments of ``compute_unimol_embeddings_and_edges``."""
         return dict(env_cutoff=self.environment_cutoff,
                     use_environment_difference=self.use_environment_difference,
@@ -139,7 +139,7 @@ class UnimolSettings:
                     ligand_minimized=self.ligand_from_minimized,
                     site_size_input=self.site_size_input)
 
-    def epoch_config(self) -> Dict:
+    def epoch_config(self) -> dict:
         """The ``unimol_config`` dict ``pretrain_epoch`` takes."""
         return {'environment_cutoff': self.environment_cutoff,
                 'use_environment_difference': self.use_environment_difference,

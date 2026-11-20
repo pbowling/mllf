@@ -36,10 +36,11 @@ After the last stage the system is done; its final biases are exported
 (``export_biases``). Progress is kept in ``<checkpoint dir>/system_stages.json``.
 """
 import json
+import logging
 import math
 import re
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 from mllf.cb.hindsight import (
     OFFSET_KEY,
@@ -50,6 +51,9 @@ from mllf.cb.hindsight import (
 )
 
 
+log = logging.getLogger(__name__)
+
+
 STATE_FILE = 'system_stages.json'
 
 # Offset slots per coefficient (skew/end are separate per direction).
@@ -57,12 +61,12 @@ _SLOTS = {'linear': ('linear',), 'quadratic': ('quadratic',),
           'skew': ('skew_fwd', 'skew_rev'), 'end': ('end_fwd', 'end_rev')}
 
 
-def stage_applies(stage: Dict, system: str) -> bool:
+def stage_applies(stage: dict, system: str) -> bool:
     """Return whether a system is included by a stage's optional system list."""
     return not stage.get('systems') or system in stage['systems']
 
 
-def next_stage(stages: Sequence[Dict], system: str, start: int = 0) -> Optional[int]:
+def next_stage(stages: Sequence[dict], system: str, start: int = 0) -> int | None:
     """Index of the first stage at or after ``start`` the system takes part in."""
     for idx in range(start, len(stages)):
         if stage_applies(stages[idx], system):
@@ -70,7 +74,7 @@ def next_stage(stages: Sequence[Dict], system: str, start: int = 0) -> Optional[
     return None
 
 
-def init_state(systems: Iterable[str], stages: Sequence[Dict]) -> Dict[str, Dict]:
+def init_state(systems: Iterable[str], stages: Sequence[dict]) -> dict[str, dict]:
     """Create initial progress state at each system's first applicable stage."""
     state = {}
     for s in systems:
@@ -80,31 +84,32 @@ def init_state(systems: Iterable[str], stages: Sequence[Dict]) -> Dict[str, Dict
     return state
 
 
-def load_state(path) -> Optional[Dict[str, Dict]]:
+def load_state(path) -> dict[str, dict] | None:
     """Load saved stage state, returning None when the file is absent or invalid."""
     path = Path(path)
     if not path.exists():
         return None
     try:
         return json.loads(path.read_text())
-    except Exception:
+    except (OSError, ValueError) as err:
+        log.warning(f"Stage state {path} unreadable, ignoring it: {err}")
         return None
 
 
-def save_state(path, state: Dict[str, Dict]) -> None:
+def save_state(path, state: dict[str, dict]) -> None:
     """Write per-system stage progress as JSON."""
     Path(path).write_text(json.dumps(state, indent=1))
 
 
 # Pairs
 
-def combo_sites(combo_path) -> List[Tuple[int, List[int]]]:
+def combo_sites(combo_path) -> list[tuple[int, list[int]]]:
     """(original site, original subs) per site in a combo: from mapping.json
     when the directory exists, else from its name (``..._site1_subs_1_5`` or
     ``..._site1_subs_1_2__site2_subs_3_4``; names carry original numbers)."""
     labels = combo_node_labels(combo_path) if Path(combo_path).is_dir() else None
     if labels:
-        by_site: Dict[int, List[int]] = {}
+        by_site: dict[int, list[int]] = {}
         for site, sub in labels:
             by_site.setdefault(site, []).append(sub)
         return sorted(by_site.items())
@@ -116,7 +121,7 @@ def combo_sites(combo_path) -> List[Tuple[int, List[int]]]:
     return out
 
 
-def combo_pair_keys(system: str, combo_path) -> List[str]:
+def combo_pair_keys(system: str, combo_path) -> list[str]:
     """Pair keys (``hindsight.pair_key``) of every within-site pair in a combo."""
     keys = []
     for site, subs in combo_sites(combo_path):
@@ -126,9 +131,9 @@ def combo_pair_keys(system: str, combo_path) -> List[str]:
     return keys
 
 
-def pair_resolved(entry: Optional[Dict], stage: str, successes: int = 2,
-                  max_offset_sd: Optional[Dict[str, float]] = None,
-                  prior_sd: Optional[Dict[str, float]] = None) -> bool:
+def pair_resolved(entry: dict | None, stage: str, successes: int = 2,
+                  max_offset_sd: dict[str, float] | None = None,
+                  prior_sd: dict[str, float] | None = None) -> bool:
     """``successes`` successful runs in ``stage`` (or enough slow-crossing
     runs, ``partial_resolved`` from hindsight.record_pair_outcomes) and, for
     each coefficient in ``max_offset_sd``, an offset posterior sd at most that
@@ -149,7 +154,7 @@ def pair_resolved(entry: Optional[Dict], stage: str, successes: int = 2,
     return True
 
 
-def pair_retired(entry: Optional[Dict], stage: str, after_epochs: Optional[int],
+def pair_retired(entry: dict | None, stage: str, after_epochs: int | None,
                  min_successes: int = 0) -> bool:
     """The pair has run in ``after_epochs`` epochs of ``stage`` (``epochs``,
     see ``hindsight.record_pair_outcomes``) without resolving: it leaves the
@@ -166,7 +171,7 @@ def pair_retired(entry: Optional[Dict], stage: str, after_epochs: Optional[int],
     return int(st.get('epochs', 0)) >= int(after_epochs)
 
 
-def retire_terms(key: str, retire_after: Optional[int], rule) -> Tuple[Optional[int], int]:
+def retire_terms(key: str, retire_after: int | None, rule) -> tuple[int | None, int]:
     """(after_epochs, min_successes) for pair ``key`` under a stage's
     retirement rule as callers resolve it: a bool / int (good runs every pair
     needs; true = 1) with ``retire_after`` for every pair, or a dict for the
@@ -180,9 +185,9 @@ def retire_terms(key: str, retire_after: Optional[int], rule) -> Tuple[Optional[
     return retire_after, int(rule)
 
 
-def pair_settled(entry: Optional[Dict], stage: str, adv: Dict,
-                 prior_sd: Optional[Dict[str, float]] = None,
-                 retire_after: Optional[int] = None,
+def pair_settled(entry: dict | None, stage: str, adv: dict,
+                 prior_sd: dict[str, float] | None = None,
+                 retire_after: int | None = None,
                  min_successes: int = 0) -> bool:
     """Resolved (``pair_resolved``) or retired (``pair_retired``)."""
     return (pair_resolved(entry, stage, int(adv.get('successes', 2)), adv.get('max_offset_sd'),
@@ -190,9 +195,9 @@ def pair_settled(entry: Optional[Dict], stage: str, adv: Dict,
             or pair_retired(entry, stage, retire_after, min_successes))
 
 
-def combo_resolved(bandit_state: Optional[Dict], system: str, combo, stage: str, adv: Dict,
-                   prior_sd: Optional[Dict[str, float]] = None,
-                   retire_after: Optional[int] = None,
+def combo_resolved(bandit_state: dict | None, system: str, combo, stage: str, adv: dict,
+                   prior_sd: dict[str, float] | None = None,
+                   retire_after: int | None = None,
                    retire_requires_success=False) -> bool:
     """Every within-site pair of a combo is resolved (``pair_resolved``), or,
     with ``retire_after``, resolved or retired (``pair_settled``).
@@ -204,8 +209,8 @@ def combo_resolved(bandit_state: Optional[Dict], system: str, combo, stage: str,
                      *retire_terms(k, retire_after, retire_requires_success)) for k in keys)
 
 
-def combo_pair_flags(bandit_state: Optional[Dict],
-                     system: str, combo, stage: str) -> Tuple[bool, bool]:
+def combo_pair_flags(bandit_state: dict | None,
+                     system: str, combo, stage: str) -> tuple[bool, bool]:
     """(awaiting_confirm, unvisited) for a combo's pairs: any pair awaits a
     full-length confirming run; no pair has been run in this stage yet."""
     store = (bandit_state or {}).get(OFFSET_KEY, {})
@@ -216,7 +221,7 @@ def combo_pair_flags(bandit_state: Optional[Dict],
     return awaiting, unvisited
 
 
-def pair_bracketed(entry: Optional[Dict], sticky: bool = False) -> bool:
+def pair_bracketed(entry: dict | None, sticky: bool = False) -> bool:
     """The pair's b has been seen pushing it both ways (closed ``b_bracket``
     from hindsight.grow_directional_b_steps) or the bracket inverted
     (``barrier_trap``): b is near its target, so a failed run is likely too
@@ -231,8 +236,8 @@ def pair_bracketed(entry: Optional[Dict], sticky: bool = False) -> bool:
             or (sticky and bool(entry.get('long_runs'))))
 
 
-def combo_bracketed(bandit_state: Optional[Dict], system: str, combo, sticky: bool = False,
-                    settled: Optional[Callable[[str, Optional[Dict]], bool]] = None) -> bool:
+def combo_bracketed(bandit_state: dict | None, system: str, combo, sticky: bool = False,
+                    settled: Callable[[str, dict | None], bool] | None = None) -> bool:
     """Any of the combo's pairs is bracketed (``pair_bracketed``).
     ``settled(key, entry)``: pairs it holds for (resolved or retired) keep
     long runs only while their bracket is closed, not by ``sticky``."""
@@ -244,7 +249,7 @@ def combo_bracketed(bandit_state: Optional[Dict], system: str, combo, sticky: bo
 SCOUT_TIER_UNKNOWN = 1
 
 
-def combo_scout_tier(tiers: Dict[str, int], system: str, combo) -> int:
+def combo_scout_tier(tiers: dict[str, int], system: str, combo) -> int:
     """A combo's scouting tier (stage key scout_priority; 0 = likely hardest):
     the lowest tier of its pairs; a pair the scouting runs did not cover
     counts as SCOUT_TIER_UNKNOWN (the middle)."""
@@ -252,8 +257,8 @@ def combo_scout_tier(tiers: Dict[str, int], system: str, combo) -> int:
     return min((int(tiers.get(k, SCOUT_TIER_UNKNOWN)) for k in keys), default=SCOUT_TIER_UNKNOWN)
 
 
-def apply_scouting(sys_state: Dict, bandit_state: Dict, system: str, stage: str, summary: Dict,
-                   group_names: Iterable[str]) -> Tuple[Dict[str, str], List[str], List[str]]:
+def apply_scouting(sys_state: dict, bandit_state: dict, system: str, stage: str, summary: dict,
+                   group_names: Iterable[str]) -> tuple[dict[str, str], list[str], list[str]]:
     """Apply a scouting summary (``mllf scout``, ``scout_summary.json``) to one
     system entering ``stage``, once: each of its groups whose scouting run
     sampled every substituent has passed (``groups_done``, exporting the
@@ -280,10 +285,10 @@ def apply_scouting(sys_state: Dict, bandit_state: Dict, system: str, stage: str,
     return passed, resolved, [v['run'] for g, v in groups.items() if g in names]
 
 
-def group_ready(bandit_state: Optional[Dict], system: str, group_combo, ref_keys: set,
-                stage: str, adv: Dict, prior_sd: Optional[Dict[str, float]] = None,
-                fraction: float = 1.0, retire_after: Optional[int] = None,
-                held: Optional[Iterable[str]] = None,
+def group_ready(bandit_state: dict | None, system: str, group_combo, ref_keys: set,
+                stage: str, adv: dict, prior_sd: dict[str, float] | None = None,
+                fraction: float = 1.0, retire_after: int | None = None,
+                held: Iterable[str] | None = None,
                 retire_requires_success=False,
                 min_resolved_per_site: int = 0) -> bool:
     """At least ``fraction`` of a group's reference pairs (its within-site pairs
@@ -307,7 +312,7 @@ def group_ready(bandit_state: Optional[Dict], system: str, group_combo, ref_keys
             adv.get('successes', 2)), adv.get('max_offset_sd'), prior_sd)
     ref = [k for k in combo_pair_keys(system, group_combo) if k in ref_keys]
     if min_resolved_per_site > 0:
-        by_site: Dict[str, List[str]] = {}
+        by_site: dict[str, list[str]] = {}
         for k in ref:
             by_site.setdefault(k.split('|')[1], []).append(k)
         if len(by_site) > 1 and any(sum(map(_resolved, ks)) < min_resolved_per_site
@@ -321,7 +326,7 @@ def group_ready(bandit_state: Optional[Dict], system: str, group_combo, ref_keys
 
 
 def group_failed_pairs(system: str, group_combo,
-                       saved_data: Union[Dict, Sequence[Dict]]) -> List[str]:
+                       saved_data: dict | Sequence[dict]) -> list[str]:
     """Pair keys of a failed group to send back to the pair phase: the
     group's within-site pairs that include a substituent with no population.
     ``saved_data``: one failed run, or the group's failed runs since it was
@@ -348,7 +353,7 @@ def group_failed_pairs(system: str, group_combo,
     return out or keys
 
 
-def held_off_sites(saved_data: Dict, cfg: Optional[Dict] = None) -> List[Dict]:
+def held_off_sites(saved_data: dict, cfg: dict | None = None) -> list[dict]:
     """Sites of a run whose dominant substituent's endpoint is held off by
     several partners at once (``site_holdoff`` from
     read_output.parse_site_holdoff): it holds the site's largest lambda in at
@@ -369,7 +374,7 @@ def held_off_sites(saved_data: Dict, cfg: Optional[Dict] = None) -> List[Dict]:
     return out
 
 
-def reopen_pairs(bandit_state: Dict, keys: Iterable[str], stage: str) -> int:
+def reopen_pairs(bandit_state: dict, keys: Iterable[str], stage: str) -> int:
     """Send pairs back to the pair phase of ``stage``: their stage successes
     (and partial runs) and epochs restart from 0 (so they must resolve again and get the full
     retirement allowance), their revisit retirement and sticky long runs
@@ -394,8 +399,8 @@ def reopen_pairs(bandit_state: Dict, keys: Iterable[str], stage: str) -> int:
     return n
 
 
-def pairs_progress(bandit_state: Optional[Dict], pool_keys: Iterable[str], stage: str,
-                   adv: Dict, prior_sd: Optional[Dict[str, float]] = None) -> Tuple[int, int]:
+def pairs_progress(bandit_state: dict | None, pool_keys: Iterable[str], stage: str,
+                   adv: dict, prior_sd: dict[str, float] | None = None) -> tuple[int, int]:
     """(resolved, considered) pairs for a ``pairs_resolved`` criterion."""
     store = (bandit_state or {}).get(OFFSET_KEY, {})
     keys = set(pool_keys)
@@ -409,7 +414,7 @@ def pairs_progress(bandit_state: Optional[Dict], pool_keys: Iterable[str], stage
 
 # Combos
 
-def site_balanced(saved_data: Dict, nsubs_per_site: Sequence[int],
+def site_balanced(saved_data: dict, nsubs_per_site: Sequence[int],
                   min_population_ratio: float = 0.5, min_site_transitions: int = 10) -> bool:
     """Every site: each substituent was sampled (population > 0) and holds
     >= min_population_ratio / n_subs of the site's population, and the site
@@ -436,7 +441,7 @@ def site_balanced(saved_data: Dict, nsubs_per_site: Sequence[int],
 FRAMES_PER_NS = 37500.0     # saved lambda frames per ns (nsavl 10), ours and ALF's
 
 
-def production_balanced(saved_data: Dict, nsubs_per_site: Sequence[int], cfg: Dict) -> bool:
+def production_balanced(saved_data: dict, nsubs_per_site: Sequence[int], cfg: dict) -> bool:
     """End-state test (advance.production): in this one run, every
     substituent spent >= min_end_fraction of the frames at lambda >= 0.99
     (read_output.parse_endpoint_nodes) and entered its endpoint >= min_visits_per_ns
@@ -451,8 +456,8 @@ def production_balanced(saved_data: Dict, nsubs_per_site: Sequence[int], cfg: Di
     return ok is not None and all(ok)
 
 
-def endpoint_nodes_sampled(saved_data: Dict, nsubs_per_site: Sequence[int],
-                           cfg: Dict) -> Optional[List[bool]]:
+def endpoint_nodes_sampled(saved_data: dict, nsubs_per_site: Sequence[int],
+                           cfg: dict) -> list[bool] | None:
     """Per substituent (node order): did it pass the end-state test of
     ``production_balanced`` (its share of the frames at its endpoint and its
     entries per ns)? ``min_entries`` in ``cfg`` also requires that many
@@ -470,7 +475,7 @@ def endpoint_nodes_sampled(saved_data: Dict, nsubs_per_site: Sequence[int],
     min_entries = float(cfg.get('min_entries') or 0)
     ns = frames / float(cfg.get('frames_per_ns', FRAMES_PER_NS))
     core = nd.get('core') or {}
-    out: List[bool] = []
+    out: list[bool] = []
     start = 0
     for n in nsubs_per_site:
         nodes = list(range(start, start + n))
@@ -484,9 +489,9 @@ def endpoint_nodes_sampled(saved_data: Dict, nsubs_per_site: Sequence[int],
     return out
 
 
-def pooled_group_test(history: Sequence[Dict], nsubs_per_site: Sequence[int],
+def pooled_group_test(history: Sequence[dict], nsubs_per_site: Sequence[int],
                       min_population_ratio: float,
-                      min_site_transitions: int) -> Tuple[bool, Optional[str]]:
+                      min_site_transitions: int) -> tuple[bool, str | None]:
     """Group test over a group's recent runs (stage key group_pass_window).
 
     ``history``: the runs, oldest first, each {'run', 'populations',
@@ -515,8 +520,8 @@ def pooled_group_test(history: Sequence[Dict], nsubs_per_site: Sequence[int],
     return passes, history[best].get('run')
 
 
-def combos_progress(sys_state: Dict, adv: Dict,
-                    pool_names: Optional[Sequence[str]] = None) -> Tuple[int, int]:
+def combos_progress(sys_state: dict, adv: dict,
+                    pool_names: Sequence[str] | None = None) -> tuple[int, int]:
     """(balanced, considered) combos in the system's current stage, from each
     combo's latest run there. scope 'pool' (default, needs ``pool_names``):
     every combo of the stage counts, so all of ALF's groups must be balanced;
@@ -530,7 +535,8 @@ def combos_progress(sys_state: Dict, adv: Dict,
 
 # Advancing
 
-def criterion_met(adv: Dict, done: int, considered: int) -> bool:
+def criterion_met(adv: dict, done: int, considered: int) -> bool:
+    """Whether ``done`` of ``considered`` meets the stage's advance fraction."""
     if considered <= 0:
         return False
     if adv.get('type') == 'combos_balanced' and considered < int(adv.get('min_combos', 1)):
@@ -538,8 +544,8 @@ def criterion_met(adv: Dict, done: int, considered: int) -> bool:
     return done / considered >= float(adv.get('fraction', 1.0))
 
 
-def advance(sys_state: Dict, stages: Sequence[Dict], system: str, epoch: int,
-            reason: str, progress: Optional[Tuple[int, int]] = None) -> Optional[int]:
+def advance(sys_state: dict, stages: Sequence[dict], system: str, epoch: int,
+            reason: str, progress: tuple[int, int] | None = None) -> int | None:
     """Move a system past its current stage (in place). ``reason``:
     'criterion', 'max_epochs' (its criterion never held), 'epochs' (a stage
     with no criterion ran its length) or 'no_combos'. Returns the new stage

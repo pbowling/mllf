@@ -32,8 +32,8 @@ node to it takes effect for the next submission of a running training job;
 its nodes are excluded together with ``exclude``.
 """
 import shlex
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional
 
 
 DEFAULTS = {'ntasks': 1, 'cpus_per_task': 1, 'export': 'ALL', 'time': '01:00:00'}
@@ -42,7 +42,7 @@ RESERVED = ('job_name', 'output')
 NOT_OPTIONS = ('module', 'setup', 'extra', 'exclude_file')
 
 
-def _as_list(value) -> List[str]:
+def _as_list(value) -> list[str]:
     if value is None or value is False:
         return []
     if isinstance(value, (list, tuple)):
@@ -50,7 +50,7 @@ def _as_list(value) -> List[str]:
     return [str(value)]
 
 
-def read_exclude_file(path) -> List[str]:
+def read_exclude_file(path) -> list[str]:
     """Node names listed in ``path`` (missing file: none)."""
     p = Path(path).expanduser()
     if not p.exists():
@@ -62,7 +62,7 @@ def read_exclude_file(path) -> List[str]:
     return names
 
 
-def excluded_nodes(slurm_cfg: Dict) -> List[str]:
+def excluded_nodes(slurm_cfg: dict) -> list[str]:
     """``exclude`` plus the nodes in ``exclude_file``, in order, without repeats."""
     nodes = _as_list(slurm_cfg.get('exclude'))
     if slurm_cfg.get('exclude_file'):
@@ -70,7 +70,7 @@ def excluded_nodes(slurm_cfg: Dict) -> List[str]:
     return list(dict.fromkeys(nodes))
 
 
-def sbatch_directives(slurm_cfg: Optional[Dict], job_name: str, output) -> List[str]:
+def sbatch_directives(slurm_cfg: dict | None, job_name: str, output) -> list[str]:
     """The ``#SBATCH`` lines for one job."""
     cfg = dict(slurm_cfg or {})
     bad = [k for k in RESERVED if k in cfg or k.replace('_', '-') in cfg]
@@ -100,14 +100,14 @@ def sbatch_directives(slurm_cfg: Optional[Dict], job_name: str, output) -> List[
     return lines
 
 
-def setup_lines(slurm_cfg: Optional[Dict]) -> List[str]:
+def setup_lines(slurm_cfg: dict | None) -> list[str]:
     """``module load`` lines, then the ``setup`` commands."""
     cfg = slurm_cfg or {}
     lines = [f"module load {m}" for m in _as_list(cfg.get('module'))]
     return lines + _as_list(cfg.get('setup'))
 
 
-def job_script(slurm_cfg: Optional[Dict], job_name: str, output,
+def job_script(slurm_cfg: dict | None, job_name: str, output,
                commands: Iterable[str]) -> str:
     """A complete batch script: directives, setup, then ``commands``."""
     parts = ['#!/bin/bash', *sbatch_directives(slurm_cfg, job_name, output), '']
@@ -123,7 +123,7 @@ def quote(path) -> str:
     return shlex.quote(str(path))
 
 
-def refresh_exclude(script_path, slurm_cfg: Optional[Dict]) -> None:
+def refresh_exclude(script_path, slurm_cfg: dict | None) -> None:
     """Rewrite a written job script's ``--exclude`` line from the current
     ``exclude`` / ``exclude_file`` (before resubmitting it)."""
     path = Path(script_path)

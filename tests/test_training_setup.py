@@ -37,7 +37,7 @@ def test_warning_summary_deduplicates_and_restores_the_handler(capsys):
     original = warnings.showwarning
     with WarningSummary():
         for p in ('/a/x.pt', '/b/y.pt'):
-            warnings.warn(f"cache at {p} skipped")
+            warnings.warn(f"cache at {p} skipped", stacklevel=2)
     assert warnings.showwarning is original
     out = capsys.readouterr().out
     assert '2 total occurrences, 1 unique types' in out and '[    2x] UserWarning' in out

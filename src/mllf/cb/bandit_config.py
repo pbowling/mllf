@@ -7,7 +7,7 @@ once, with every remaining default in one place.
 import copy
 import dataclasses
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any
 
 from mllf.cb.hindsight import (
     BARRIER_TRAP_WIDTH,
@@ -56,13 +56,13 @@ HINDSIGHT_STAGE_DEFAULTS = {
 }
 
 
-def bandit_algorithm(bandit_cfg: Optional[Dict]) -> str:
+def bandit_algorithm(bandit_cfg: dict | None) -> str:
     """The configured bandit algorithm, with former names mapped to current ones."""
     name = (bandit_cfg or {}).get('algorithm', 'reinforce')
     return _ALGORITHM_ALIASES.get(name, name)
 
 
-def with_hindsight_defaults(config: Dict) -> Dict:
+def with_hindsight_defaults(config: dict) -> dict:
     """Fill a hindsight config's missing bandit, stage and policy settings in
     place (HINDSIGHT_DEFAULTS, HINDSIGHT_STAGE_DEFAULTS, Bayesian heads).
     Other configs are returned unchanged."""
@@ -97,9 +97,9 @@ class BanditConfig:
     algorithm: str = 'reinforce'
     update_target: str = 'awr'                 # 'awr' or 'hindsight'
     shared_update: str = 'posterior'           # 'posterior' or 'regression'
-    selection: Optional[str] = None            # None: uncertainty for hindsight, else random
+    selection: str | None = None            # None: uncertainty for hindsight, else random
     selection_attention_weight: float = 0.0
-    candidate_pool_size: Optional[int] = None  # None: 5 x the epoch's combo budget
+    candidate_pool_size: int | None = None  # None: 5 x the epoch's combo budget
     min_observations_before_confident: int = 3
     prior_precision: float = 1.0
     exploration_scale: float = 1.0
@@ -108,16 +108,16 @@ class BanditConfig:
     # per-pair offsets
     pair_offsets: bool = True
     offset_sampling: bool = False
-    offset_prior_sd: Optional[Dict[str, float]] = None
-    offset_base_sd: Optional[Dict[str, float]] = None
+    offset_prior_sd: dict[str, float] | None = None
+    offset_base_sd: dict[str, float] | None = None
     offset_history: int = 5
     # the pair offsets group runs use (None: all of hindsight_dims; []: none,
     # every group run starts from the model's prediction plus the group correction)
-    group_offset_dims: Optional[Tuple[str, ...]] = None
-    c_cap: Optional[Dict[str, float]] = None
+    group_offset_dims: tuple[str, ...] | None = None
+    c_cap: dict[str, float] | None = None
     # hindsight targets
-    hindsight_dims: Tuple[str, ...] = BIAS_DIMS
-    hindsight_weight_scale: Union[float, Dict[str, float]] = 1.0
+    hindsight_dims: tuple[str, ...] = BIAS_DIMS
+    hindsight_weight_scale: float | dict[str, float] = 1.0
     temperature: float = DEFAULT_TEMPERATURE
     hindsight_linear_step_cap: float = 3.0
     hindsight_quadratic_step_cap: float = 12.0
@@ -127,7 +127,7 @@ class BanditConfig:
     # endpoint_depth (hindsight.depth_config): s targets each substituent's
     # endpoint depth; false / None off, true defaults, or a mapping
     endpoint_depth: Any = None
-    linear_step_max: Optional[float] = None    # None: hindsight_linear_step_cap
+    linear_step_max: float | None = None    # None: hindsight_linear_step_cap
     quadratic_step_max: float = QUADRATIC_STEP_MAX
     barrier_trap_width: float = BARRIER_TRAP_WIDTH
     b_direction_requires_crossing: bool = True
@@ -139,18 +139,20 @@ class BanditConfig:
     explore_factor_max: float = EXPLORE_FACTOR_MAX
     explore_after_failures: int = PERSISTENT_FAILURES
     # group runs and revisits (sub-blocks)
-    group_holdoff: Optional[Dict[str, float]] = None
-    revisit: Dict[str, Any] = field(default_factory=dict)
-    regression: Dict[str, Any] = field(default_factory=dict)
-    raw: Dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
+    group_holdoff: dict[str, float] | None = None
+    revisit: dict[str, Any] = field(default_factory=dict)
+    regression: dict[str, Any] = field(default_factory=dict)
+    raw: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     @classmethod
-    def from_config(cls, config: Dict) -> 'BanditConfig':
+    def from_config(cls, config: dict) -> 'BanditConfig':
         """Read ``config['bandit']`` (absent or null: all defaults)."""
         return cls.from_dict(config.get('bandit') or {})
 
     @classmethod
-    def from_dict(cls, bandit: Dict) -> 'BanditConfig':
+    def from_dict(cls, bandit: dict) -> 'BanditConfig':
+        """Settings from the config's ``bandit`` section; missing or null keys
+        keep their defaults."""
         names = {f.name for f in dataclasses.fields(cls)} - {'raw', 'algorithm'}
         # An explicit null keeps the default, except for keys where null means "off".
         kwargs = {k: bandit[k] for k in names
@@ -163,7 +165,7 @@ class BanditConfig:
         return cls(algorithm=bandit_algorithm(bandit), raw=bandit, **kwargs)
 
     @staticmethod
-    def unknown_keys(bandit: Optional[Dict]) -> List[str]:
+    def unknown_keys(bandit: dict | None) -> list[str]:
         """Keys of a bandit block that nothing reads (likely typos)."""
         known = {f.name for f in dataclasses.fields(BanditConfig)} | {'group_correction'}
         return sorted(k for k in (bandit or {}) if k not in known)
@@ -186,21 +188,23 @@ class BanditConfig:
 
     @property
     def selection_mode(self) -> str:
+        """Combo selection: the configured one, else 'uncertainty' for
+        hindsight and 'random' otherwise."""
         return self.selection or ('uncertainty' if self.algorithm == 'hindsight' else 'random')
 
     @property
-    def offset_dims(self) -> List[str]:
+    def offset_dims(self) -> list[str]:
         """``hindsight_dims`` that have per-pair offsets, in config order."""
         return [d for d in self.hindsight_dims if d in OFFSET_DIMS]
 
     @property
-    def group_dims(self) -> List[str]:
+    def group_dims(self) -> list[str]:
         """The offset dims group runs use (``group_offset_dims``, default all)."""
         if self.group_offset_dims is None:
             return self.offset_dims
         return [d for d in self.offset_dims if d in set(self.group_offset_dims)]
 
-    def weight_scale(self, dims) -> Dict[str, float]:
+    def weight_scale(self, dims) -> dict[str, float]:
         """Shared-model update strength per head (one number, or per head, others 1.0)."""
         ws = self.hindsight_weight_scale
         if isinstance(ws, dict):
@@ -208,7 +212,7 @@ class BanditConfig:
         return {d: float(ws) for d in dims}
 
     @property
-    def step_caps(self) -> Dict[str, float]:
+    def step_caps(self) -> dict[str, float]:
         """``hindsight_targets`` step caps (and the endpoint-depth target)."""
         from mllf.cb.hindsight import depth_config
         return dict(linear_step_cap=float(self.hindsight_linear_step_cap),

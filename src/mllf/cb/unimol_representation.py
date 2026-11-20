@@ -13,7 +13,6 @@ import sys
 import tempfile
 import warnings
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -61,7 +60,7 @@ def _import_unimol_repr():
 UniMolRepr = _import_unimol_repr()
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _get_unimol_model(use_cuda: bool = False) -> UniMolRepr:
     """The Uni-Mol v1 84M representation model (pretrained on 1.1B PubChem
     molecules), loaded once per process for each ``use_cuda`` setting.
@@ -76,7 +75,7 @@ def _get_unimol_model(use_cuda: bool = False) -> UniMolRepr:
     )
 
 
-def _read_atom_names_from_pdb(pdb_path: Path) -> List[str]:
+def _read_atom_names_from_pdb(pdb_path: Path) -> list[str]:
     """Return ordered list of atom names from ATOM/HETATM records in a PDB file.
 
     Uses fixed-column parsing (PDB cols 13-16, 0-indexed 12:16) which is
@@ -91,13 +90,13 @@ def _read_atom_names_from_pdb(pdb_path: Path) -> List[str]:
     Returns:
         List of atom names (uppercase) in order from ATOM/HETATM records
     """
-    names: List[str] = []
+    names: list[str] = []
     try:
         with open(str(pdb_path)) as fh:
             for line in fh:
                 if line.startswith(('ATOM', 'HETATM')):
                     names.append(line[12:16].strip().upper())
-    except Exception:
+    except OSError:
         pass
     return names
 
@@ -105,7 +104,7 @@ def _read_atom_names_from_pdb(pdb_path: Path) -> List[str]:
 _BOX_RE = re.compile(r'^\s*box\s*=\s*([0-9]+(?:\.[0-9]+)?)')
 
 
-def _read_box_from_prep_script(prep_dir: Path) -> Optional[float]:
+def _read_box_from_prep_script(prep_dir: Path) -> float | None:
     """Return the cubic box length from the system's prep Python script.
 
     Searches for a ``box = <number>`` assignment in the main prep ``.py`` file
@@ -129,6 +128,22 @@ def _read_box_from_prep_script(prep_dir: Path) -> Optional[float]:
         except OSError:
             continue
     return None
+
+
+# Two-letter element symbols recognized at the start of an atom name.
+_TWO_CHAR_ELEMENTS = {
+    'CL',
+    'BR',
+    'FE',
+    'MG',
+    'ZN',
+    'MN',
+    'NA',
+    'CU',
+    'CO',
+    'NI',
+    'SE',
+    'SI'}
 
 
 def _convert_crd_to_tmp_pdb(crd_path: Path) -> Path:
@@ -161,7 +176,7 @@ def _convert_crd_to_tmp_pdb(crd_path: Path) -> Path:
     """
 
     atoms = []
-    with open(crd_path, 'r') as fh:
+    with open(crd_path) as fh:
         for raw in fh:
             line = raw.rstrip('\n')
             # Skip CHARMM title / comment lines
@@ -199,19 +214,6 @@ def _convert_crd_to_tmp_pdb(crd_path: Path) -> Path:
         mode='w', suffix='.pdb', prefix='minimized_crd_', delete=False
     )
     try:
-        _TWO_CHAR_ELEMENTS = {
-            'CL',
-            'BR',
-            'FE',
-            'MG',
-            'ZN',
-            'MN',
-            'NA',
-            'CU',
-            'CO',
-            'NI',
-            'SE',
-            'SI'}
         for atom_no, res_no, resname, atomname, x, y, z, chain in atoms:
             # PDB atom name: 4-char names fill cols 13-16; shorter get a leading space
             aname_col = atomname[:4] if len(atomname) >= 4 else f' {atomname:<3}'
@@ -236,7 +238,7 @@ def _convert_crd_to_tmp_pdb(crd_path: Path) -> Path:
 
 def _extract_atom_identifiers_from_pdb(
     pdb_path: str,
-    ligand_coords: Optional[np.ndarray] = None,
+    ligand_coords: np.ndarray | None = None,
     ligand_cutoff: float = 8.0,
     return_distances: bool = False,
 ) -> set:
@@ -267,7 +269,7 @@ def _extract_atom_identifiers_from_pdb(
     atom_distances = {}  # atom_id -> min distance to ligand
 
     try:
-        with open(pdb_path, 'r') as f:
+        with open(pdb_path) as f:
             coords_list = []
             atom_lines = []
             file_idx = 0
@@ -311,14 +313,14 @@ def _extract_atom_identifiers_from_pdb(
                     return atom_ids_filtered
 
     except Exception as e:
-        warnings.warn(f"Could not extract atom identifiers from {pdb_path}: {e}")
+        warnings.warn(f"Could not extract atom identifiers from {pdb_path}: {e}", stacklevel=2)
 
     if return_distances:
         return {}
     return atom_ids
 
 
-def _default_protein_pdb_candidates(base_dir: Path) -> List[Path]:
+def _default_protein_pdb_candidates(base_dir: Path) -> list[Path]:
     """Ordered list of default protein environment PDB candidates for a directory.
 
     Shared by build_environment_consensus() and _load_environment_pdb() so both
@@ -344,7 +346,7 @@ def _default_protein_pdb_candidates(base_dir: Path) -> List[Path]:
     return candidates
 
 
-def _default_solvent_pdb_candidates(base_dir: Path) -> List[Path]:
+def _default_solvent_pdb_candidates(base_dir: Path) -> list[Path]:
     """Ordered list of default solvent/water environment PDB candidates.
 
     See _default_protein_pdb_candidates() for why this list is shared between
@@ -383,7 +385,7 @@ def _is_solvent_phase_prep(prep_dir: Path) -> bool:
     return ('solv' in name or 'water' in name) and 'prot' not in name
 
 
-def _environment_protein_candidates(prep_dir: Path) -> List[Path]:
+def _environment_protein_candidates(prep_dir: Path) -> list[Path]:
     """Protein environment candidates for a prep dir; none for a solvent leg."""
     if _is_solvent_phase_prep(prep_dir):
         return []
@@ -419,8 +421,8 @@ def build_environment_consensus(
     core_pdb: str,
     prep_dir: Path,
     env_cutoff: float = 8.0,
-    custom_search_paths: Optional[List[str]] = None,
-) -> Optional[set]:
+    custom_search_paths: list[str] | None = None,
+) -> set | None:
     """Select nearby environment atoms around the ligand core.
 
     The same core-based selection can be used for every substituent at a site.
@@ -522,11 +524,11 @@ def build_environment_consensus(
 
 
 def _filter_environment_by_consensus(
-    coords: List[List[float]],
-    elements: List[str],
+    coords: list[list[float]],
+    elements: list[str],
     pdb_path: str,
     consensus_atoms: set,
-) -> Optional[tuple]:
+) -> tuple | None:
     """Filter environment atoms to only include those in consensus set.
 
     Args:
@@ -544,7 +546,7 @@ def _filter_environment_by_consensus(
 
     try:
         idx = 0
-        with open(pdb_path, 'r') as f:
+        with open(pdb_path) as f:
             for line in f:
                 if line.startswith('ATOM') or line.startswith('HETATM'):
                     if idx < len(elements):
@@ -562,7 +564,7 @@ def _filter_environment_by_consensus(
                     idx += 1
 
     except Exception as e:
-        warnings.warn(f"Could not filter by consensus: {e}")
+        warnings.warn(f"Could not filter by consensus: {e}", stacklevel=2)
         return None
 
     if filtered_coords:
@@ -608,9 +610,9 @@ def _generate_embedding_cache_key(
     prep_dir: str,
     env_cutoff: float,
     include_other_sites: bool,
-    custom_search_paths: Optional[List[str]] = None,
-    consensus_atoms: Optional[set] = None,
-    variant: Optional[str] = None,
+    custom_search_paths: list[str] | None = None,
+    consensus_atoms: set | None = None,
+    variant: str | None = None,
 ) -> str:
     """Generate a unique cache key for an embedding based on input parameters.
 
@@ -677,9 +679,9 @@ def save_embedding(
     prep_dir: str,
     env_cutoff: float = 5.0,
     include_other_sites: bool = False,
-    custom_search_paths: Optional[List[str]] = None,
-    consensus_atoms: Optional[set] = None,
-    variant: Optional[str] = None,
+    custom_search_paths: list[str] | None = None,
+    consensus_atoms: set | None = None,
+    variant: str | None = None,
     overwrite: bool = False,
 ) -> Path:
     """Save a computed Uni-Mol embedding to disk with metadata.
@@ -748,7 +750,7 @@ def save_embedding(
     if embedding_path.exists() and not overwrite:
         warnings.warn(
             f"Embedding cache already exists at {embedding_path}, skipping (use overwrite=True to "
-            "replace)")
+            "replace)", stacklevel=2)
         return embedding_path
 
     # Save embedding: write a temporary file and rename it into place, so a job
@@ -787,11 +789,11 @@ def load_embedding(
     prep_dir: str,
     env_cutoff: float = 5.0,
     include_other_sites: bool = False,
-    custom_search_paths: Optional[List[str]] = None,
-    consensus_atoms: Optional[set] = None,
-    variant: Optional[str] = None,
+    custom_search_paths: list[str] | None = None,
+    consensus_atoms: set | None = None,
+    variant: str | None = None,
     verbose: bool = True,
-) -> Optional[np.ndarray]:
+) -> np.ndarray | None:
     """Load a cached Uni-Mol embedding from disk if available.
 
     Checks if a matching embedding exists in the cache directory based on
@@ -857,7 +859,7 @@ def load_embedding(
 
 
 def _matching_ligand_entry(sub_dir: Path, sub_pdb: str, core_pdb: str, prep_dir: str,
-                           variant: str) -> Optional[Path]:
+                           variant: str) -> Path | None:
     """A cached embedding in ``sub_dir`` whose metadata names the same
     substituent, core, prep dir and variant, whatever its other settings."""
     if not sub_dir.is_dir():
@@ -878,7 +880,7 @@ def _matching_ligand_entry(sub_dir: Path, sub_pdb: str, core_pdb: str, prep_dir:
 def _get_all_ligand_atom_names(
     core_pdb: str,
     sub_pdb: str,
-    ref_sub_pdbs: Optional[List[str]] = None,
+    ref_sub_pdbs: list[str] | None = None,
 ) -> set:
     """Get all ligand atom names (core + sub + ref_subs) for excluding from environment.
 
@@ -904,7 +906,7 @@ def _filter_ref_sub_by_distance(
     ref_sub_pdb: str,
     sub_coords: np.ndarray,
     cutoff: float = 5.0,
-) -> Optional[tuple]:
+) -> tuple | None:
     """Filter a reference substituent PDB by distance to main substituent.
 
     Loads a ref_sub PDB and keeps only atoms within cutoff distance of the
@@ -950,11 +952,11 @@ def _filter_ref_sub_by_distance(
 
         return (filtered_coords.tolist(), filtered_elements)
     except Exception as e:
-        warnings.warn(f"Could not filter ref_sub {Path(ref_sub_pdb).name}: {e}")
+        warnings.warn(f"Could not filter ref_sub {Path(ref_sub_pdb).name}: {e}", stacklevel=2)
         return None
 
 
-def _parse_crystal_box_from_pdb(pdb_path: str) -> Optional[np.ndarray]:
+def _parse_crystal_box_from_pdb(pdb_path: str) -> np.ndarray | None:
     """Parse CRYST1 record from PDB to get box dimensions.
 
     Reads the CRYST1 line to extract lattice parameters (A, B, C) and angles.
@@ -969,7 +971,7 @@ def _parse_crystal_box_from_pdb(pdb_path: str) -> Optional[np.ndarray]:
         [3] numpy array [box_x, box_y, box_z] in Ångströms, or None if not found
     """
     try:
-        with open(pdb_path, 'r') as f:
+        with open(pdb_path) as f:
             for line in f:
                 if line.startswith('CRYST1'):
                     # Extract lattice parameters (in Ångströms)
@@ -983,7 +985,7 @@ def _parse_crystal_box_from_pdb(pdb_path: str) -> Optional[np.ndarray]:
                     else:
                         # Non-cubic; return as-is
                         return np.array([a, b, c], dtype=np.float32)
-    except Exception:
+    except (OSError, ValueError):
         pass
 
     return None
@@ -1061,13 +1063,13 @@ def _wrap_coords_to_nearest_image(
 
 
 def _filter_and_truncate_environment_atoms(
-    coords: List[List[float]],
-    elements: List[str],
-    ligand_coords: Optional[np.ndarray] = None,
+    coords: list[list[float]],
+    elements: list[str],
+    ligand_coords: np.ndarray | None = None,
     ligand_cutoff: float = 5.0,
     atom_limit: int = 256,
     source_name: str = "environment",
-) -> Optional[tuple]:
+) -> tuple | None:
     """Filter environment atoms by distance to ligand and truncate to atom limit.
 
     Applied consistently to all environment sources (minimized.pdb, protein.pdb, etc.)
@@ -1175,15 +1177,15 @@ def _filter_and_truncate_environment_atoms(
 
 
 def _select_environment_atoms(
-    coords: List[List[float]],
-    elements: List[str],
+    coords: list[list[float]],
+    elements: list[str],
     pdb_file_path: str,
-    sub_coords: Optional[np.ndarray],
+    sub_coords: np.ndarray | None,
     ligand_cutoff: float,
     atom_limit: int,
     source_name: str,
-    consensus_atoms: Optional[set],
-) -> Optional[tuple]:
+    consensus_atoms: set | None,
+) -> tuple | None:
     """Select environment atoms for a substituent's embedding.
 
     When ``consensus_atoms`` is provided, atoms are selected purely by
@@ -1232,15 +1234,15 @@ def _select_environment_atoms(
 
 def _load_environment_pdb(
     prep_dir: Path,
-    sub_coords: Optional[np.ndarray] = None,
+    sub_coords: np.ndarray | None = None,
     ligand_cutoff: float = 5.0,
-    custom_search_paths: Optional[List[str]] = None,
-    core_pdb: Optional[str] = None,
-    sub_pdb: Optional[str] = None,
-    ref_sub_pdbs: Optional[List[str]] = None,
+    custom_search_paths: list[str] | None = None,
+    core_pdb: str | None = None,
+    sub_pdb: str | None = None,
+    ref_sub_pdbs: list[str] | None = None,
     skip_minimized: bool = False,
-    consensus_atoms: Optional[set] = None,
-) -> Optional[tuple]:
+    consensus_atoms: set | None = None,
+) -> tuple | None:
     """Load environment PDB with intelligent fallback chain and consensus filtering.
 
     **Filtering:** Environment atoms are filtered by distance to SUBSTITUENT only,
@@ -1321,7 +1323,8 @@ def _load_environment_pdb(
                     return _apply_consensus_if_needed(
                         coords, elements, str(pdb_path)) or (coords, elements)
                 except Exception as e:
-                    warnings.warn(f"Could not load custom PDB {pdb_path}: {e}, trying next source")
+                    warnings.warn(f"Could not load custom PDB {pdb_path}: {e}, trying next source",
+                                  stacklevel=2)
 
     # Try minimized.pdb first (usually contains ligand + protein + water)
     # Skip if skip_minimized=True (for unrelaxed structures)
@@ -1336,8 +1339,8 @@ def _load_environment_pdb(
             # Extract environment atoms (everything in minimized.pdb NOT in the ligand)
             env_coords = []
             env_elements = []
-            with open(minimized_pdb, 'r') as f:
-                for i, line in enumerate(f):
+            with open(minimized_pdb) as f:
+                for _i, line in enumerate(f):
                     if line.startswith('ATOM') or line.startswith('HETATM'):
                         atom_name = line[12:16].strip().upper()
                         # Skip if this atom is part of the ligand
@@ -1370,7 +1373,8 @@ def _load_environment_pdb(
                 result = _apply_consensus_if_needed(env_coords, env_elements, str(minimized_pdb))
                 return result if result[0] is not None else None
         except Exception as e:
-            warnings.warn(f"Could not load minimized.pdb: {e}, falling back to other sources")
+            warnings.warn(f"Could not load minimized.pdb: {e}, falling back to other sources",
+                          stacklevel=2)
 
     # Fallback: Try to convert minimized.crd (CHARMM extended CRD format) if minimized.pdb doesn't
     # exist
@@ -1389,7 +1393,7 @@ def _load_environment_pdb(
             # Extract environment atoms (everything NOT in the ligand)
             env_coords = []
             env_elements = []
-            with open(crd_pdb, 'r') as f:
+            with open(crd_pdb) as f:
                 for line in f:
                     if line.startswith('ATOM') or line.startswith('HETATM'):
                         atom_name = line[12:16].strip().upper()
@@ -1422,7 +1426,8 @@ def _load_environment_pdb(
                 return result if result[0] is not None else None
         except Exception as e:
             warnings.warn(
-                f"Could not load/convert minimized.crd: {e}, falling back to other sources")
+                f"Could not load/convert minimized.crd: {e}, falling back to other sources",
+                stacklevel=2)
 
     # Fallback: Try individual protein PDB files (for unrelaxed structures)
     # Uses the same candidate list as build_environment_consensus() to ensure
@@ -1456,7 +1461,8 @@ def _load_environment_pdb(
                               "filtering, capped at 256)")
                     return (coords, elements)
             except Exception as e:
-                warnings.warn(f"Could not load {protein_pdb.name}: {e}, trying next source")
+                warnings.warn(f"Could not load {protein_pdb.name}: {e}, trying next source",
+                              stacklevel=2)
 
     # Fallback: Try solvent/water PDB files (for unrelaxed structures)
     # Uses the same candidate list as build_environment_consensus() to ensure
@@ -1493,7 +1499,8 @@ def _load_environment_pdb(
                         return result
                     # If no consensus match, continue to next source
             except Exception as e:
-                warnings.warn(f"Could not load {solvent_pdb.name}: {e}, trying next source")
+                warnings.warn(f"Could not load {solvent_pdb.name}: {e}, trying next source",
+                              stacklevel=2)
 
     # Fallback: If solvent files exist but all failed (0 atoms), try minimized structure
     if solvent_files_found and not skip_minimized:
@@ -1526,7 +1533,7 @@ def _load_environment_pdb(
                         return result
                     return (coords, elements)
             except Exception as e:
-                warnings.warn(f"Fallback to minimized.pdb failed: {e}")
+                warnings.warn(f"Fallback to minimized.pdb failed: {e}", stacklevel=2)
 
     # No environment found from solvent or fallback
     if solvent_files_found:
@@ -1541,15 +1548,15 @@ def _load_environment_pdb(
 def construct_full_ligand(
     sub_pdb: str,
     core_pdb: str,
-    sub_rtf_data: Optional[dict] = None,
-    core_rtf_data: Optional[dict] = None,
-    ref_sub_info: Optional[List[Tuple[str, Optional[dict]]]] = None,
-    protein_pdb: Optional[str] = None,
-    solvent_coords: Optional[np.ndarray] = None,
-    solvent_elements: Optional[List[str]] = None,
+    sub_rtf_data: dict | None = None,
+    core_rtf_data: dict | None = None,
+    ref_sub_info: list[tuple[str, dict | None]] | None = None,
+    protein_pdb: str | None = None,
+    solvent_coords: np.ndarray | None = None,
+    solvent_elements: list[str] | None = None,
     cutoff: float = 5.0,
     enforce_atom_limit: int = 256,
-) -> Dict:
+) -> dict:
     """Construct complete ligand with environment atoms for Uni-Mol representation.
 
     Combines core scaffold + substituent(s) + reference subs at other sites (multi-site
@@ -1614,7 +1621,7 @@ def construct_full_ligand(
             # New format: (pdb_path, (coords, elements), rtf) with pre-filtered coords
             ref_pdb, (ref_coords, ref_elements), ref_rtf = ref_entry
         else:
-            warnings.warn(f"Unexpected ref_sub_info format: {ref_entry}, skipping")
+            warnings.warn(f"Unexpected ref_sub_info format: {ref_entry}, skipping", stacklevel=2)
             continue
 
         ref_coords_list.append(ref_coords)
@@ -1700,7 +1707,7 @@ def construct_full_ligand(
             # Ligand itself exceeds limit - this shouldn't happen in practice
             warnings.warn(
                 f"Ligand has {n_ligand} atoms, exceeds limit {enforce_atom_limit}. "
-                "Truncating ligand to fit (removing reference subs and environment)."
+                "Truncating ligand to fit (removing reference subs and environment).", stacklevel=2
             )
             # Truncate ligand to keep only sub + core
             all_coords = all_coords[:2]
@@ -1741,7 +1748,7 @@ def construct_full_ligand(
 
 
 def get_unimol_representation(
-    ligand_dict: Dict,
+    ligand_dict: dict,
     use_cuda: bool = False,
     return_atomic_reprs: bool = False,
 ) -> np.ndarray:
@@ -1787,9 +1794,9 @@ def get_unimol_representation(
 def get_substituent_unimol_representation(
     sub_pdb: str,
     core_pdb: str,
-    prep_dir: Optional[str] = None,
-    sub_rtf_data: Optional[dict] = None,
-    core_rtf_data: Optional[dict] = None,
+    prep_dir: str | None = None,
+    sub_rtf_data: dict | None = None,
+    core_rtf_data: dict | None = None,
     include_other_sites: bool = True,
     use_cuda: bool = False,
 ) -> np.ndarray:
@@ -1823,7 +1830,7 @@ def get_substituent_unimol_representation(
             if ref_pdb_list:
                 ref_sub_info = [(p, None) for p in ref_pdb_list]  # No RTF data for refs
         except Exception as e:
-            warnings.warn(f"Could not find reference subs: {e}")
+            warnings.warn(f"Could not find reference subs: {e}", stacklevel=2)
 
     # Construct full ligand (sub + core + ref subs, no environment)
     ligand_dict = construct_full_ligand(
@@ -1845,18 +1852,18 @@ def get_substituent_unimol_with_environment(
     sub_pdb: str,
     core_pdb: str,
     prep_dir: Path,
-    sub_rtf_data: Optional[dict] = None,
-    core_rtf_data: Optional[dict] = None,
+    sub_rtf_data: dict | None = None,
+    core_rtf_data: dict | None = None,
     include_other_sites: bool = False,
     env_cutoff: float = 8.0,
     atom_limit: int = 256,
     use_cuda: bool = False,
-    custom_search_paths: Optional[List[str]] = None,
-    cache_dir: Optional[Path] = None,
+    custom_search_paths: list[str] | None = None,
+    cache_dir: Path | None = None,
     save_cache: bool = False,
     skip_minimized: bool = False,
-    consensus_atoms: Optional[set] = None,
-    variant: Optional[str] = None,
+    consensus_atoms: set | None = None,
+    variant: str | None = None,
 ) -> np.ndarray:
     """Compute Uni-Mol 512D representation for substituent with full environment context.
 
@@ -1999,7 +2006,7 @@ def get_substituent_unimol_with_environment(
                     # We'll need to modify construct_full_ligand to accept pre-filtered coords
                     ref_sub_info = filtered_ref_info
         except Exception as e:
-            warnings.warn(f"Could not find/filter reference subs: {e}")
+            warnings.warn(f"Could not find/filter reference subs: {e}", stacklevel=2)
 
     # Check if this is a vacuum system - skip environment loading entirely for vacuum
     # Vacuum systems should have NO environment atoms, even if PDB files exist by accident
@@ -2064,12 +2071,12 @@ def get_substituent_unimol_with_environment(
 
         return embedding
     except Exception as e:
-        raise Exception(
+        raise RuntimeError(
             f"Failed to compute Uni-Mol representation for {Path(sub_pdb).name}: {e}"
-        )
+        ) from e
 
 
-def other_site_reference_subs(sub_pdb) -> List[str]:
+def other_site_reference_subs(sub_pdb) -> list[str]:
     """Every other site's reference substituent (``site<N>_sub1_frag.pdb``)
     next to ``sub_pdb``, whatever its distance: the substituent the combo
     holds fixed at that site (its own sub1, independent of ALF's numbering).
@@ -2084,7 +2091,7 @@ def other_site_reference_subs(sub_pdb) -> List[str]:
     return out
 
 
-def minimized_ligand_copies(pdbs: List[str], prep_dir, out_dir) -> Optional[List[str]]:
+def minimized_ligand_copies(pdbs: list[str], prep_dir, out_dir) -> list[str] | None:
     """Copies of ligand PDBs (core, substituent, reference subs) with each
     atom's coordinates from ``prep_dir/minimized.pdb`` (residue LIG, matched by
     atom name), written to ``out_dir`` -- the minimized geometry of the same
@@ -2127,16 +2134,16 @@ def get_substituent_dual_embeddings(
     sub_pdb: str,
     core_pdb: str,
     prep_dir: Path,
-    sub_rtf_data: Optional[dict] = None,
-    core_rtf_data: Optional[dict] = None,
+    sub_rtf_data: dict | None = None,
+    core_rtf_data: dict | None = None,
     include_other_sites: bool = False,
     env_cutoff: float = 8.0,
     atom_limit: int = 256,
     use_cuda: bool = False,
-    custom_search_paths: Optional[List[str]] = None,
+    custom_search_paths: list[str] | None = None,
     skip_minimized: bool = False,
-    consensus_atoms: Optional[set] = None,
-    cache_dir: Optional[Path] = None,
+    consensus_atoms: set | None = None,
+    cache_dir: Path | None = None,
     save_cache: bool = False,
     env_input: str = 'dual',
     ligand_other_sites: bool = False,

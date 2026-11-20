@@ -17,8 +17,8 @@ etc.): each ``run*/metadata.json`` names the original ALF run directory, whose
 import json
 import logging
 import re
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
 
 
 log = logging.getLogger(__name__)
@@ -30,7 +30,7 @@ _TIMESTEP_RE = re.compile(r"TIME STEP\s*=\s*\S+\s+AKMA\s+(\S+)\s+PS")
 LEDGER_FILE = 'cost_ledger.json'
 
 
-def simulated_ns(output_file) -> Optional[float]:
+def simulated_ns(output_file) -> float | None:
     """Simulated time (ns) in one CHARMM/pyCHARMM output: the sum over its
     dynamics calls of NSTEP x that call's time step. None if the file is
     missing or holds no dynamics."""
@@ -40,7 +40,7 @@ def simulated_ns(output_file) -> Optional[float]:
     total_ps = 0.0
     pending = None          # NSTEP of the dynamics call awaiting its time step
     found = False
-    with open(path, 'r', errors='replace') as f:
+    with open(path, errors='replace') as f:
         for line in f:
             m = _NSTEP_RE.match(line)
             if m:
@@ -55,18 +55,26 @@ def simulated_ns(output_file) -> Optional[float]:
     return total_ps / 1000.0 if found else None
 
 
-def load_ledger(path) -> Dict[str, Dict]:
+def load_ledger(path) -> dict[str, dict]:
+    """Ledger at ``path``, or {} if there is none yet.
+
+    An unreadable ledger is moved to ``<name>.corrupt`` with a warning, so the
+    next ``record_runs`` starts a new one instead of overwriting it.
+    """
     path = Path(path)
     if not path.exists():
         return {}
     try:
         return json.loads(path.read_text())
-    except Exception:
+    except ValueError as err:
+        aside = path.with_name(path.name + '.corrupt')
+        path.replace(aside)
+        log.warning(f"Cost ledger {path} is not valid JSON ({err}); moved to {aside}")
         return {}
 
 
-def record_runs(path, run_dirs: Iterable[Tuple[str, str, bool]], kind: str, epoch: int,
-                stage_of_system: Optional[Dict[str, str]] = None,
+def record_runs(path, run_dirs: Iterable[tuple[str, str, bool]], kind: str, epoch: int,
+                stage_of_system: dict[str, str] | None = None,
                 output_name: str = 'output.out') -> int:
     """Add finished runs ((system, run_dir, ok) from train_epoch's
     ``run_dirs``) to the ledger at ``path``. Returns the number added."""
@@ -84,17 +92,21 @@ def record_runs(path, run_dirs: Iterable[Tuple[str, str, bool]], kind: str, epoc
             'ns': simulated_ns(Path(run_dir) / output_name),
         }
         n += 1
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(json.dumps(ledger, indent=1))
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Write then rename, so a job killed mid-write leaves the old ledger intact.
+    tmp = path.with_name(path.name + '.tmp')
+    tmp.write_text(json.dumps(ledger, indent=1))
+    tmp.replace(path)
     return n
 
 
-def summarize_ledger(ledger: Dict[str, Dict]) -> Dict[str, Dict]:
+def summarize_ledger(ledger: dict[str, dict]) -> dict[str, dict]:
     """Per system: {'stages': {stage: {'runs', 'ns'}}, 'validation': {...},
     'train': {...} (training runs only, the cost of converging the system),
     'total': {...} (training + validation), 'failed_runs'}. Runs whose output
     gave no time count as runs with 0 ns."""
-    out: Dict[str, Dict] = {}
+    out: dict[str, dict] = {}
     for rec in ledger.values():
         s = out.setdefault(rec.get('system') or 'unknown', {
             'stages': {}, 'validation': {'runs': 0, 'ns': 0.0}, 'train': {'runs': 0, 'ns': 0.0},
@@ -113,7 +125,7 @@ def summarize_ledger(ledger: Dict[str, Dict]) -> Dict[str, Dict]:
 # ALF baseline
 
 def alf_dataset_dirs(system: str, pretraining_root,
-                     explicit: Optional[List[str]] = None) -> List[Path]:
+                     explicit: list[str] | None = None) -> list[Path]:
     """Pretraining dataset dirs holding ALF runs for ``system``: ``explicit``
     (names or paths) if given, else ``<root>/<system>`` and
     ``<root>/<system>_group*`` (``_vac`` also tried as ``_vacuum``) that
@@ -138,7 +150,7 @@ def _run_sort_key(p: Path):
     return (int(m.group(1)), m.group(2)) if m else (10 ** 9, p.name)
 
 
-def alf_cost(dataset_dirs: Iterable[Path]) -> Dict[str, Dict]:
+def alf_cost(dataset_dirs: Iterable[Path]) -> dict[str, dict]:
     """ALF's simulated time per dataset (group): {'runs', 'ns', 'missing'},
     from each run's recorded ``simulated_ns`` (simulation_results.json), else
     its original output (``metadata.json`` -> source_run_dir / output).
@@ -153,14 +165,14 @@ def alf_cost(dataset_dirs: Iterable[Path]) -> Dict[str, Dict]:
             if meta.exists():
                 try:
                     src = json.loads(meta.read_text()).get('source_run_dir')
-                except Exception:
+                except (OSError, ValueError):
                     src = None
             # simulation_results.json records the run length at collection
             # (same simulated_ns of the output); reading the output is slow.
             ns = None
             try:
                 ns = json.loads((run / 'simulation_results.json').read_text()).get('simulated_ns')
-            except Exception:
+            except (OSError, ValueError):
                 ns = None
             for cand in ([] if ns is not None else ([Path(src) / 'output']
                          if src else []) + [run / 'output', run / 'output.out']):

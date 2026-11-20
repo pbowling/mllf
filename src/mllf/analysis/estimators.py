@@ -37,8 +37,8 @@ Estimators.
 
 Uncertainty: the standard deviation over bootstrap samples of the replicas.
 """
+from collections.abc import Sequence
 from itertools import product
-from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -50,7 +50,7 @@ S_ALPHA = 0.017
 
 # Bias energy
 
-def bias_terms(bias: Dict, nsubs: Sequence[int]) -> Dict[str, np.ndarray]:
+def bias_terms(bias: dict, nsubs: Sequence[int]) -> dict[str, np.ndarray]:
     """b, c, x and s as the simulation applies them: c above the diagonal
     only (``msld_flat.py`` writes ``c[i, j]`` for ``i < j``), x and s without
     their diagonal. ``bias``: the variables file's b, c, x, s."""
@@ -69,7 +69,7 @@ def bias_terms(bias: Dict, nsubs: Sequence[int]) -> Dict[str, np.ndarray]:
     return out
 
 
-def bias_energy(L: np.ndarray, terms: Dict[str, np.ndarray]) -> np.ndarray:
+def bias_energy(L: np.ndarray, terms: dict[str, np.ndarray]) -> np.ndarray:
     """E of each frame (rows of L, kcal/mol); the simulation applied -E."""
     L = np.asarray(L, float)
     e = L @ terms['b']
@@ -79,13 +79,15 @@ def bias_energy(L: np.ndarray, terms: Dict[str, np.ndarray]) -> np.ndarray:
     return e
 
 
-def same_bias(a: Dict[str, np.ndarray], b: Dict[str, np.ndarray]) -> bool:
+def same_bias(a: dict[str, np.ndarray], b: dict[str, np.ndarray]) -> bool:
+    """Whether two bias sets have the same b, c, x and s (to 1e-6)."""
     return all(np.allclose(a[k], b[k], atol=1e-6) for k in ('b', 'c', 'x', 's'))
 
 
 # States and combinations
 
 def offsets(nsubs: Sequence[int]) -> np.ndarray:
+    """Index of each site's first block in the flat lambda array."""
     return np.concatenate([[0], np.cumsum(nsubs)[:-1]]).astype(int)
 
 
@@ -114,7 +116,7 @@ def combo_keys(states: np.ndarray, nsubs: Sequence[int]) -> np.ndarray:
     return key
 
 
-def endpoint_energy(combos: np.ndarray, terms: Dict[str, np.ndarray],
+def endpoint_energy(combos: np.ndarray, terms: dict[str, np.ndarray],
                     nsubs: Sequence[int]) -> np.ndarray:
     """E of each combination at its end state (one-hot lambdas)."""
     L = np.zeros((len(combos), int(sum(nsubs))))
@@ -182,10 +184,12 @@ class Potts:
         self.theta = np.zeros(int(self.slices[-1]))
 
     def h(self, i: int, theta=None) -> np.ndarray:
+        """Fields of site ``i`` (from ``theta`` if given, else the fitted ones)."""
         t = self.theta if theta is None else theta
         return t[self.slices[i]:self.slices[i + 1]]
 
     def J(self, k: int, theta=None) -> np.ndarray:
+        """Couplings of site pair ``k`` as a (q_i, q_j) matrix."""
         t = self.theta if theta is None else theta
         i, j = self.pairs[k]
         n = len(self.q)
@@ -225,7 +229,7 @@ class Potts:
         return loss, grad
 
     def fit(self, states: np.ndarray, weights: np.ndarray, reg: float = 1e-5,
-            warm: Optional[np.ndarray] = None) -> 'Potts':
+            warm: np.ndarray | None = None) -> 'Potts':
         """Maximize the pseudo-likelihood of the rows of states (unique rows
         with their weights, normalized here) with an L2 penalty ``reg``."""
         from scipy.optimize import minimize
@@ -241,7 +245,7 @@ class Potts:
 
 # Production analysis of a set of replicas
 
-def _unique(states: np.ndarray, nsubs) -> Dict[int, int]:
+def _unique(states: np.ndarray, nsubs) -> dict[int, int]:
     keys, counts = np.unique(combo_keys(states, nsubs), return_counts=True)
     return dict(zip(keys.tolist(), counts.tolist()))
 
@@ -255,9 +259,9 @@ def _decode(keys: Sequence[int], nsubs) -> np.ndarray:
     return out
 
 
-def analyze_replicas(replicas: List[Dict], nsubs: Sequence[int], temperature: float,
+def analyze_replicas(replicas: list[dict], nsubs: Sequence[int], temperature: float,
                      cutoff: float = 0.99, n_boot: int = 50, potts: bool = True,
-                     reg: float = 1e-5, max_combos: int = 200000, seed: int = 2401) -> Dict:
+                     reg: float = 1e-5, max_combos: int = 200000, seed: int = 2401) -> dict:
     """Free energies of a production's replicas.
 
     replicas: dicts with 'L' (frames, substituent blocks) and 'terms'
@@ -269,7 +273,7 @@ def analyze_replicas(replicas: List[Dict], nsubs: Sequence[int], temperature: fl
     kT = KB * temperature
     R = len(replicas)
     # bias sets
-    sets: List[Dict] = []
+    sets: list[dict] = []
     set_of = []
     for rep in replicas:
         k = next((k for k, t in enumerate(sets) if same_bias(t, rep['terms'])), None)
@@ -333,7 +337,7 @@ def analyze_replicas(replicas: List[Dict], nsubs: Sequence[int], temperature: fl
         note = 'the replicas ran with different biases'
     elif potts:
         def fit(sample, warm=None):
-            pooled: Dict[int, int] = {}
+            pooled: dict[int, int] = {}
             for r in sample:
                 for k, c in per_rep[r].items():
                     pooled[k] = pooled.get(k, 0) + c
@@ -383,7 +387,7 @@ def analyze_replicas(replicas: List[Dict], nsubs: Sequence[int], temperature: fl
 
 # Sampling of each replica
 
-def sampling(L: np.ndarray, nsubs: Sequence[int], dt_ps: float, cutoff: float = 0.99) -> Dict:
+def sampling(L: np.ndarray, nsubs: Sequence[int], dt_ps: float, cutoff: float = 0.99) -> dict:
     """Endpoint fraction and entries per ns of each substituent, transitions
     per ns of each site (changes of the substituent at the cutoff, frames
     between endpoints skipped) and the fraction of frames with every site
@@ -404,13 +408,14 @@ def sampling(L: np.ndarray, nsubs: Sequence[int], dt_ps: float, cutoff: float = 
             'physical': float(np.mean(np.all(st > 0, axis=1))) if len(st) else 0.0}
 
 
-def combo_label(row: Sequence[int], names: Optional[List[List[str]]] = None) -> str:
+def combo_label(row: Sequence[int], names: list[list[str]] | None = None) -> str:
+    """A combination as space-separated substituent names, or numbers without ``names``."""
     if names:
         return ' '.join(names[i][int(s) - 1] for i, s in enumerate(row))
     return ' '.join(str(int(s)) for s in row)
 
 
-def potts_tables(model: Potts) -> Tuple[List[Tuple], List[Tuple]]:
+def potts_tables(model: Potts) -> tuple[list[tuple], list[tuple]]:
     """(site, state, h) and (site i, state, site j, state, J) rows, kT units."""
     h = [(i + 1, a, float(v)) for i in range(len(model.q)) for a, v in enumerate(model.h(i))]
     J = [(i + 1, a, j + 1, b, float(model.J(k)[a, b]))

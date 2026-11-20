@@ -24,7 +24,6 @@ import sys
 import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
 
 import numpy as np
 import torch
@@ -77,103 +76,114 @@ class ValidationGate:
     """bandit.shared_update: regression moves the full network every epoch,
     so it is kept only while held-out pairs hold up; the best validated
     model is saved and is what the run ends on if the last one is worse."""
-    accepted_state: Optional[dict] = None
-    accepted_score: Optional[int] = None
-    key: Optional[frozenset] = None          # the held-out set the scores refer to
-    best_state: Optional[dict] = None
-    best_score: Optional[int] = None
-    best_epoch: Optional[int] = None
-    last_score: Optional[int] = None
+    accepted_state: dict | None = None
+    accepted_score: int | None = None
+    key: frozenset | None = None          # the held-out set the scores refer to
+    best_state: dict | None = None
+    best_score: int | None = None
+    best_epoch: int | None = None
+    last_score: int | None = None
 
 
 @dataclass
 class TrainingRun:
     """Everything an online-training run keeps between epochs."""
-    config: Dict
+    config: dict
     bandit: BanditConfig
     device: str
     deploy: bool
-    systems_cfg: List[Dict]
-    combo_system_map: Dict[str, Dict]
-    train_combos: List[str]
-    combo_sets_by_system: Dict[str, Dict[str, List[str]]]
-    explicit_combos: Dict[str, Dict]
+    systems_cfg: list[dict]
+    combo_system_map: dict[str, dict]
+    train_combos: list[str]
+    combo_sets_by_system: dict[str, dict[str, list[str]]]
+    explicit_combos: dict[str, dict]
     policy: torch.nn.Module
     rl_optimizer: torch.optim.Optimizer
     rl_scheduler: object
     checkpoint_dir: Path
     num_epochs: int
     start_epoch: int
-    baseline_net: Optional[torch.nn.Module] = None
-    baseline_optimizer: Optional[torch.optim.Optimizer] = None
-    system_to_idx: Dict[str, int] = field(default_factory=dict)
-    history_replay_cfg: Dict = field(default_factory=dict)
-    bandit_state: Dict = field(default_factory=dict)
+    baseline_net: torch.nn.Module | None = None
+    baseline_optimizer: torch.optim.Optimizer | None = None
+    system_to_idx: dict[str, int] = field(default_factory=dict)
+    history_replay_cfg: dict = field(default_factory=dict)
+    bandit_state: dict = field(default_factory=dict)
     # curriculum
-    curriculum_cfg: Dict = field(default_factory=dict)
-    stages: List[Dict] = field(default_factory=list)
+    curriculum_cfg: dict = field(default_factory=dict)
+    stages: list[dict] = field(default_factory=list)
     per_system: bool = False
     current_stage_idx: int = 0
     current_stage_epoch: int = 0
-    stage_state: Dict[str, Dict] = field(default_factory=dict)
-    combos_by_system: Dict[str, List[str]] = field(default_factory=dict)
+    stage_state: dict[str, dict] = field(default_factory=dict)
+    combos_by_system: dict[str, list[str]] = field(default_factory=dict)
     # pools
-    active_train_combos: List[str] = field(default_factory=list)
-    validation_combos: List[str] = field(default_factory=list)
-    epoch_config: Dict = field(default_factory=dict)
+    active_train_combos: list[str] = field(default_factory=list)
+    validation_combos: list[str] = field(default_factory=list)
+    epoch_config: dict = field(default_factory=dict)
     update_shared: bool = True
     # accumulated
-    all_stats: List[Dict] = field(default_factory=list)
-    ema_baseline: Dict = field(default_factory=dict)
-    replay_cache: Dict[str, list] = field(default_factory=dict)
+    all_stats: list[dict] = field(default_factory=list)
+    ema_baseline: dict = field(default_factory=dict)
+    replay_cache: dict[str, list] = field(default_factory=dict)
     gate: ValidationGate = field(default_factory=ValidationGate)
     # archive: block (mllf.file_handling.archive); systems archived so far
-    archive: Optional[Dict] = None
-    archived: Set[str] = field(default_factory=set)
-    _pool_cache: Dict[tuple, List[str]] = field(default_factory=dict)
-    _scout_tiers: Dict[str, Dict[str, int]] = field(default_factory=dict)
-    _scout_summaries: Dict[str, Dict] = field(default_factory=dict)
+    archive: dict | None = None
+    archived: set[str] = field(default_factory=set)
+    _pool_cache: dict[tuple, list[str]] = field(default_factory=dict)
+    _scout_tiers: dict[str, dict[str, int]] = field(default_factory=dict)
+    _scout_summaries: dict[str, dict] = field(default_factory=dict)
 
     @property
     def curriculum_enabled(self) -> bool:
+        """Whether the curriculum is on."""
         return bool(self.curriculum_cfg.get('enabled', False))
 
     @property
     def algorithm(self) -> str:
+        """The bandit algorithm ('hindsight' or another of BANDIT_ALGORITHMS)."""
         return self.bandit.algorithm
 
     @property
     def seed(self) -> int:
+        """The config's random seed (default 42)."""
         return self.config.get('seed', 42)
 
     @property
-    def output_cfg(self) -> Dict:
+    def output_cfg(self) -> dict:
+        """The config's ``output`` section."""
         return self.config.get('output', {})
 
     @property
     def bandit_state_path(self) -> Path:
+        """Path of the saved bandit state."""
         return self.checkpoint_dir / 'bandit_state.json'
 
     @property
     def stage_state_path(self) -> Path:
+        """Path of the saved per-system stage state."""
         return self.checkpoint_dir / system_stages.STATE_FILE
 
     @property
     def summary_log_path(self) -> Path:
+        """Path of epoch_summary.log."""
         return self.checkpoint_dir / 'epoch_summary.log'
 
     @property
     def ledger_path(self) -> Path:
+        """Path of the cost ledger."""
         return self.checkpoint_dir / LEDGER_FILE
 
     @property
-    def current_stage(self) -> Dict:
+    def current_stage(self) -> dict:
+        """The settings of the current curriculum stage."""
         return self.stages[self.current_stage_idx]
 
-    def system_of(self, combo) -> Optional[str]:
+    def system_of(self, combo) -> str | None:
+        """Name of the system a combo belongs to, or None."""
         return self.combo_system_map.get(combo, {}).get('name')
 
     def save_bandit_state(self) -> None:
+        """Save the bandit state (hindsight only; other algorithms keep none)."""
         if self.algorithm == 'hindsight':
             save_bandit_state(self.bandit_state_path, self.bandit_state)
 
@@ -182,43 +192,44 @@ class TrainingRun:
 class EpochPlan:
     """What one epoch trains on."""
     epoch: int
-    active_systems: List[str] = field(default_factory=list)
-    ref_keys: Dict[str, Set[str]] = field(default_factory=dict)   # reference pair keys per system
-    ready_groups: List[str] = field(default_factory=list)
-    stage: Dict = field(default_factory=dict)                     # global stage's epoch-wide keys
-    max_combos: Optional[int] = None
-    system_quota: Optional[Dict[str, int]] = None
-    combos: List[str] = field(default_factory=list)
-    detail_lines: List[str] = field(default_factory=list)
+    active_systems: list[str] = field(default_factory=list)
+    ref_keys: dict[str, set[str]] = field(default_factory=dict)   # reference pair keys per system
+    ready_groups: list[str] = field(default_factory=list)
+    stage: dict = field(default_factory=dict)                     # global stage's epoch-wide keys
+    max_combos: int | None = None
+    system_quota: dict[str, int] | None = None
+    combos: list[str] = field(default_factory=list)
+    detail_lines: list[str] = field(default_factory=list)
 
     @property
     def update_policy(self) -> bool:
+        """Whether this epoch updates the policy (the stage's ``update_policy``)."""
         return self.stage.get('update_policy', True)
 
 
 @dataclass
 class EpochRecord:
     """What happened in one epoch, for the console and epoch_summary.log."""
-    stage_lines: List[str] = field(default_factory=list)
-    ended: Set[str] = field(default_factory=set)              # systems that left a stage
-    to_export: List[str] = field(default_factory=list)        # systems past their last stage
+    stage_lines: list[str] = field(default_factory=list)
+    ended: set[str] = field(default_factory=set)              # systems that left a stage
+    to_export: list[str] = field(default_factory=list)        # systems past their last stage
     # (epoch within stage, stage max)
-    ran: Dict[str, Tuple[int, int]] = field(default_factory=dict)
-    passed: List[str] = field(default_factory=list)
-    reopened: List[Tuple[str, int]] = field(default_factory=list)
-    paired: List[Tuple[str, int]] = field(default_factory=list)
-    holdoff: List[str] = field(default_factory=list)
-    groupfix: List[str] = field(default_factory=list)
-    rows: List[Dict] = field(default_factory=list)
-    changes: List[Dict] = field(default_factory=list)
-    val_lines: List[str] = field(default_factory=list)
-    val_pair_success: Optional[Dict] = None
-    gate: Optional[str] = None
+    ran: dict[str, tuple[int, int]] = field(default_factory=dict)
+    passed: list[str] = field(default_factory=list)
+    reopened: list[tuple[str, int]] = field(default_factory=list)
+    paired: list[tuple[str, int]] = field(default_factory=list)
+    holdoff: list[str] = field(default_factory=list)
+    groupfix: list[str] = field(default_factory=list)
+    rows: list[dict] = field(default_factory=list)
+    changes: list[dict] = field(default_factory=list)
+    val_lines: list[str] = field(default_factory=list)
+    val_pair_success: dict | None = None
+    gate: str | None = None
 
 
 # setup
 
-def setup_run(config: Dict) -> TrainingRun:
+def setup_run(config: dict) -> TrainingRun:
     """Build the run's combo pool, policy, optimizers and curriculum state,
     resume from a checkpoint if one exists, and choose the validation set."""
     deploy = config.get('mode', 'train') == 'deploy'
@@ -227,7 +238,7 @@ def setup_run(config: Dict) -> TrainingRun:
     if not systems_cfg:
         raise ValueError("Config must contain a 'systems:' list with at least one entry.")
     combo_system_map, all_combos = setup.build_manifests(config, systems_cfg)
-    explicit_combos: Dict[str, Dict] = {}
+    explicit_combos: dict[str, dict] = {}
     combo_sets_by_system = setup.build_all_combo_sets(config, systems_cfg, combo_system_map,
                                                       explicit_combos)
     curriculum_cfg = config.get('curriculum', {})
@@ -305,7 +316,7 @@ def setup_run(config: Dict) -> TrainingRun:
     return run
 
 
-def _stage_epoch_config(run: TrainingRun, stage: Dict) -> Dict:
+def _stage_epoch_config(run: TrainingRun, stage: dict) -> dict:
     """The config an epoch of ``stage`` trains with (its reward_override applied)."""
     if stage.get('reward_override'):
         return {**run.config,
@@ -318,7 +329,7 @@ def _set_lr(run: TrainingRun, lr: float) -> None:
         pg['lr'] = lr
 
 
-def _init_curriculum(run: TrainingRun, start_stage_idx: Optional[int]) -> None:
+def _init_curriculum(run: TrainingRun, start_stage_idx: int | None) -> None:
     """The global curriculum's current stage and the pool it starts from."""
     if not run.curriculum_enabled:
         run.active_train_combos = run.train_combos
@@ -390,14 +401,14 @@ def _init_per_system(run: TrainingRun) -> None:
 
 # per-system pools
 
-def _system_stage(run: TrainingRun, sys_name: str) -> Optional[Dict]:
+def _system_stage(run: TrainingRun, sys_name: str) -> dict | None:
     st = run.stage_state.get(sys_name)
     if not st or st['done'] or st['stage'] is None:
         return None
     return run.stages[st['stage']]
 
 
-def system_stage_pool(run: TrainingRun, sys_name: str) -> List[str]:
+def system_stage_pool(run: TrainingRun, sys_name: str) -> list[str]:
     """The system's combos for its current stage (stage filters, minus `systems`)."""
     st = run.stage_state.get(sys_name)
     if _system_stage(run, sys_name) is None:
@@ -422,18 +433,18 @@ def system_stage_pool(run: TrainingRun, sys_name: str) -> List[str]:
     return run._pool_cache[key]
 
 
-def system_group_pool(run: TrainingRun, sys_name: str) -> List[str]:
+def system_group_pool(run: TrainingRun, sys_name: str) -> list[str]:
     """Groups (the current stage's ``group_set``) that join the pool once ready."""
     stage = _system_stage(run, sys_name)
     gset = stage.get('group_set') if stage else None
     return list(run.combo_sets_by_system.get(sys_name, {}).get(gset, [])) if gset else []
 
 
-def _group_names(run: TrainingRun, sys_name: str) -> Set[str]:
+def _group_names(run: TrainingRun, sys_name: str) -> set[str]:
     return {Path(g).name for g in system_group_pool(run, sys_name)}
 
 
-def stage_names(run: TrainingRun) -> Dict[str, str]:
+def stage_names(run: TrainingRun) -> dict[str, str]:
     """System -> the stage it is training in (per-pair stage counts and the ledger)."""
     if run.per_system:
         return {s: run.stages[st['stage']]['name'] for s, st in run.stage_state.items()
@@ -443,7 +454,7 @@ def stage_names(run: TrainingRun) -> Dict[str, str]:
     return {}
 
 
-def retire_rule(plan: EpochPlan, stage: Dict, sys_name: str):
+def retire_rule(plan: EpochPlan, stage: dict, sys_name: str):
     """retire_requires_success as system_stages.retire_terms takes it: true /
     false for every pair, or 'reference' for the stage's reference pairs
     only (retire_min_successes good runs; reference_retire_after_epochs)."""
@@ -494,7 +505,7 @@ def export_final(run: TrainingRun, sys_name: str) -> None:
         archive_finished(run, [sys_name])
 
 
-def archive_finished(run: TrainingRun, names: Optional[List[str]] = None) -> None:
+def archive_finished(run: TrainingRun, names: list[str] | None = None) -> None:
     """Archive these systems' combo directories (default: every system not
     archived yet), per the config's archive: block."""
     todo = [n for n in (names if names is not None
@@ -507,7 +518,7 @@ def archive_finished(run: TrainingRun, names: Optional[List[str]] = None) -> Non
     run.archived.update(Path(p).name[:-len('.tar.gz')] for p in written)
 
 
-def _scout_tiers(run: TrainingRun, path) -> Dict[str, int]:
+def _scout_tiers(run: TrainingRun, path) -> dict[str, int]:
     """{pair key: tier} from a stage's scout_priority file (cached)."""
     if not path:
         return {}
@@ -516,7 +527,7 @@ def _scout_tiers(run: TrainingRun, path) -> Dict[str, int]:
     return run._scout_tiers[path]
 
 
-def apply_scouting(run: TrainingRun, sn: str, epoch: int) -> Tuple[str, Dict]:
+def apply_scouting(run: TrainingRun, sn: str, epoch: int) -> tuple[str, dict]:
     """Stage key ``scouting: <dir>`` (``mllf scout``, mllf.cb.scouting):
     before a system's first epoch in the stage, groups whose scouting run
     sampled every substituent have passed, pairs whose scouting run passed
@@ -561,7 +572,7 @@ def apply_scouting(run: TrainingRun, sn: str, epoch: int) -> Tuple[str, Dict]:
 
 # 1. plan the epoch
 
-def _skip_empty_stages(run: TrainingRun, epoch: int, held_out: Set[str]) -> None:
+def _skip_empty_stages(run: TrainingRun, epoch: int, held_out: set[str]) -> None:
     """A stage with no combos for a system (filters leave none, and no
     groups in its group_set) is skipped. A groups-only stage has an empty
     pair pool but its groups."""
@@ -599,7 +610,7 @@ def _scout_systems(run: TrainingRun, epoch: int) -> None:
         f"{conv}/{len(counts)} systems converged by scouting"] + lines))
 
 
-def plan_per_system(run: TrainingRun, epoch: int) -> Optional[EpochPlan]:
+def plan_per_system(run: TrainingRun, epoch: int) -> EpochPlan | None:
     """The epoch's pool under per-system stages; None when every system is done."""
     plan = EpochPlan(epoch)
     held_out = set(run.validation_combos)
@@ -708,6 +719,7 @@ def advance_curriculum(run: TrainingRun) -> None:
 
 
 def print_epoch_header(run: TrainingRun, plan: EpochPlan) -> None:
+    """Log the epoch's heading: its stage or stages and what it trains on."""
     if run.per_system:
         counts = collections.Counter(run.stages[run.stage_state[s]['stage']]['name']
                                      for s in plan.active_systems)
@@ -778,8 +790,8 @@ def _pair_attention(run: TrainingRun, plan: EpochPlan, combo_dir, data):
     return att
 
 
-def _by_system(run: TrainingRun, combos: List[str], default='unknown') -> Dict[str, List[str]]:
-    pools: Dict[str, List[str]] = {}
+def _by_system(run: TrainingRun, combos: list[str], default='unknown') -> dict[str, list[str]]:
+    pools: dict[str, list[str]] = {}
     for c in combos:
         pools.setdefault(run.combo_system_map.get(c, {}).get('name', default), []).append(c)
     return pools
@@ -990,7 +1002,7 @@ def run_steps(run: TrainingRun, plan: EpochPlan, sys_name: str, combo_name: str)
     return int(rs['equil']), int(rs['prod'])
 
 
-def reserve_pool(run: TrainingRun, plan: EpochPlan) -> List[str]:
+def reserve_pool(run: TrainingRun, plan: EpochPlan) -> list[str]:
     """Combos that replace permanently failed ones on the fly."""
     size = run.config.get('max_failed_combos_per_epoch', 50)
     in_epoch = set(plan.combos)
@@ -1008,7 +1020,7 @@ def _block_label(labels, block) -> str:
     return f"s{labels[n][0]}:{labels[n][1]}" if 0 <= n < len(labels) else f"block{block}"
 
 
-def _log_holdoff(run: TrainingRun, rec: EpochRecord, sys_name: str, st: Dict, cdir: Path, rd,
+def _log_holdoff(run: TrainingRun, rec: EpochRecord, sys_name: str, st: dict, cdir: Path, rd,
                  saved_data,
                  epoch: int) -> None:
     """bandit.group_holdoff: a group run whose dominant substituent's
@@ -1054,13 +1066,13 @@ def _log_group_correction(run: TrainingRun, rec: EpochRecord, sys_name: str, cdi
     return gc
 
 
-def _set_pair_keys(run: TrainingRun, sys_name: str, set_name: str) -> Set[str]:
+def _set_pair_keys(run: TrainingRun, sys_name: str, set_name: str) -> set[str]:
     """Pair keys of every combo in one of a system's combo sets."""
     return {k for c in run.combo_sets_by_system.get(sys_name, {}).get(set_name, [])
             for k in system_stages.combo_pair_keys(sys_name, c)}
 
 
-def _reopened_keys(st: Optional[Dict]) -> Set[str]:
+def _reopened_keys(st: dict | None) -> set[str]:
     """Pair keys reopened for a system's failing groups: those a group waits
     on (group_hold) and those running alongside a group (group_pairs_open,
     stage key group_reopen_hold: false)."""
@@ -1069,7 +1081,7 @@ def _reopened_keys(st: Optional[Dict]) -> Set[str]:
             for ks in (st.get(name) or {}).values() for k in ks}
 
 
-def _held_pair_combos(run: TrainingRun, sys_name: str, stage: Dict) -> List[str]:
+def _held_pair_combos(run: TrainingRun, sys_name: str, stage: dict) -> list[str]:
     """Stage key group_reopen_set: the set's pair combos reopened for failing
     groups (``_reopened_keys``). They join the pair pool even when the stage's
     combo_set has no pairs (a groups-only stage)."""
@@ -1085,7 +1097,7 @@ def _held_pair_combos(run: TrainingRun, sys_name: str, stage: Dict) -> List[str]
     return out
 
 
-def _reopen_failed_group(run: TrainingRun, rec: EpochRecord, sys_name: str, st: Dict, stage: Dict,
+def _reopen_failed_group(run: TrainingRun, rec: EpochRecord, sys_name: str, st: dict, stage: dict,
                          cdir: Path, saved_data) -> None:
     """group_max_failures: a group failing that many runs goes back to the
     pair phase -- its pairs with a substituent its failed runs left empty are
@@ -1133,7 +1145,7 @@ def _reopen_failed_group(run: TrainingRun, rec: EpochRecord, sys_name: str, st: 
     run.save_bandit_state()
 
 
-def record_group_runs(run: TrainingRun, stats: Dict, epoch: int, rec: EpochRecord) -> None:
+def record_group_runs(run: TrainingRun, stats: dict, epoch: int, rec: EpochRecord) -> None:
     """Record each combos_balanced / groups_done stage's latest runs: the
     balance test (pooled over group_pass_window runs), passes, hold-offs,
     group corrections and failures."""
@@ -1150,7 +1162,8 @@ def record_group_runs(run: TrainingRun, stats: Dict, epoch: int, rec: EpochRecor
             continue
         try:
             saved_data = torch.load(Path(rd) / 'epoch_results.pt', weights_only=False)
-        except Exception:
+        except Exception as err:
+            log.warning(f"Could not read {Path(rd) / 'epoch_results.pt'}: {err}")
             continue
         cdir = Path(rd).parent
         nsubs = [len(subs) for _, subs in system_stages.combo_sites(cdir)]
@@ -1191,9 +1204,9 @@ def record_group_runs(run: TrainingRun, stats: Dict, epoch: int, rec: EpochRecor
             _reopen_failed_group(run, rec, sys_name, st, stage, cdir, saved_data)
 
 
-def _stage_progress(run: TrainingRun, plan: EpochPlan, sys_name: str, st: Dict, stage: Dict,
+def _stage_progress(run: TrainingRun, plan: EpochPlan, sys_name: str, st: dict, stage: dict,
                     kind: str,
-                    held_out: Set[str]):
+                    held_out: set[str]):
     """(progress, reference pairs resolved, retired, reference keys) of a
     system's stage criterion."""
     adv = stage.get('advance') or {}
@@ -1269,7 +1282,7 @@ def advance_system_stages(run: TrainingRun, plan: EpochPlan, epoch: int, rec: Ep
 
 # 5. validation
 
-def _epoch_validation_combos(run: TrainingRun, plan: EpochPlan, rec: EpochRecord) -> List[str]:
+def _epoch_validation_combos(run: TrainingRun, plan: EpochPlan, rec: EpochRecord) -> list[str]:
     """The held-out combos validated this epoch: those of the systems the
     current stage trains (eval_schedule: stage -- each system at the start,
     middle and end of each of its stages, and when it meets a criterion)."""
@@ -1289,7 +1302,7 @@ def _epoch_validation_combos(run: TrainingRun, plan: EpochPlan, rec: EpochRecord
     return [c for c in run.validation_combos if run.system_of(c) in systems]
 
 
-def _apply_gate(run: TrainingRun, epoch: int, val_combos: List[str], val_stats: Dict,
+def _apply_gate(run: TrainingRun, epoch: int, val_combos: list[str], val_stats: dict,
                 rec: EpochRecord) -> None:
     """The validation gate: a pass scoring worse than the last accepted one
     by more than gate_margin restores the accepted model (per-pair offsets
@@ -1327,8 +1340,8 @@ def _apply_gate(run: TrainingRun, epoch: int, val_combos: List[str], val_stats: 
     rec.val_lines.append(msg)
 
 
-def validate(run: TrainingRun, plan: EpochPlan, epoch: int, stats: Dict, rec: EpochRecord,
-             stage_now: Dict[str, str]) -> None:
+def validate(run: TrainingRun, plan: EpochPlan, epoch: int, stats: dict, rec: EpochRecord,
+             stage_now: dict[str, str]) -> None:
     """Deterministic pass over this epoch's held-out combos (every eval_freq
     epochs and after the last one), without updates. ``stage_now``: the
     stages the epoch trained in (for the cost ledger)."""
@@ -1368,7 +1381,7 @@ def validate(run: TrainingRun, plan: EpochPlan, epoch: int, stats: Dict, rec: Ep
 
 # 6. log and checkpoint
 
-def _cost_lines(run: TrainingRun, rec: EpochRecord) -> Dict:
+def _cost_lines(run: TrainingRun, rec: EpochRecord) -> dict:
     """Training ns per system so far (validation listed separately: it checks
     the shared model and is not part of converging a system)."""
     cost = summarize_ledger(load_ledger(run.ledger_path))
@@ -1384,7 +1397,7 @@ def _cost_lines(run: TrainingRun, rec: EpochRecord) -> Dict:
     return cost
 
 
-def _epoch_log_block(run: TrainingRun, plan: EpochPlan, stats: Dict, rec: EpochRecord,
+def _epoch_log_block(run: TrainingRun, plan: EpochPlan, stats: dict, rec: EpochRecord,
                      cost) -> str:
     """The epoch's epoch_summary.log block (mllf.cb.epoch_log)."""
     runs = {'groups': 0, 'reference': 0, 'reversed': 0, 'other': 0}
@@ -1416,7 +1429,7 @@ def _epoch_log_block(run: TrainingRun, plan: EpochPlan, stats: Dict, rec: EpochR
         ns_validation=sum(c['validation']['ns'] for c in (cost or {}).values()) if cost else None)
 
 
-def _summary_lines(run: TrainingRun, epoch: int, stats: Dict) -> List[str]:
+def _summary_lines(run: TrainingRun, epoch: int, stats: dict) -> list[str]:
     lines = [f"\nEpoch {epoch} Summary:",
              f"  Policy Loss: {stats['loss']:.4f}",
              f"  Avg Reward: {stats['avg_reward']:.4f} +/- {stats.get('reward_std', 0.0):.4f}"]
@@ -1446,7 +1459,7 @@ def _summary_lines(run: TrainingRun, epoch: int, stats: Dict) -> List[str]:
     return lines
 
 
-def write_epoch_summary(run: TrainingRun, plan: EpochPlan, stats: Dict, rec: EpochRecord,
+def write_epoch_summary(run: TrainingRun, plan: EpochPlan, stats: dict, rec: EpochRecord,
                         cost) -> None:
     """Print the epoch summary and append it to epoch_summary.log: the
     header first, then the epoch's detail lines (per-system stages: one
@@ -1475,7 +1488,7 @@ def write_epoch_summary(run: TrainingRun, plan: EpochPlan, stats: Dict, rec: Epo
         sys.stdout.flush()
 
 
-def step_scheduler(run: TrainingRun, stats: Dict) -> None:
+def step_scheduler(run: TrainingRun, stats: dict) -> None:
     """ReduceLROnPlateau on the success count. rl_optimizer only steps in
     REINFORCE and BC; hindsight updates in closed form or with the
     regression's own optimizer."""
@@ -1489,7 +1502,7 @@ def step_scheduler(run: TrainingRun, stats: Dict) -> None:
         log.info(f"  ReduceLROnPlateau fired: LR {prev[0]:.2e} -> {new[0]:.2e}")
 
 
-def _baseline_fields(run: TrainingRun) -> Dict:
+def _baseline_fields(run: TrainingRun) -> dict:
     """Context-baseline state for a checkpoint (absent without one)."""
     if run.baseline_net is None:
         return {}
@@ -1497,7 +1510,8 @@ def _baseline_fields(run: TrainingRun) -> Dict:
             'baseline_optimizer_state_dict': run.baseline_optimizer.state_dict()}
 
 
-def save_checkpoint(run: TrainingRun, epoch: int, stats: Dict) -> None:
+def save_checkpoint(run: TrainingRun, epoch: int, stats: dict) -> None:
+    """Save the policy and optimizer every ``checkpoint_freq`` epochs."""
     if (not run.output_cfg.get('save_checkpoints', True)
             or epoch % run.output_cfg.get('checkpoint_freq', 5) != 0):
         return
@@ -1606,7 +1620,7 @@ def run_epoch(run: TrainingRun, epoch: int) -> bool:
     return True
 
 
-def run_training(config_path: str, verbose: Optional[bool] = None) -> None:
+def run_training(config_path: str, verbose: bool | None = None) -> None:
     """Run online policy training from a workflow YAML file (see
     :doc:`/workflow`): build or load the combo manifests, initialize or
     resume the policy, run the configured (curriculum) epochs and save

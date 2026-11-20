@@ -6,7 +6,6 @@ finite) and per-bias-type "measured" masks, shared by pretraining
 and the online REINFORCE / behavioral-cloning updates (``reinforce_trainer``).
 """
 import math
-from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -21,10 +20,10 @@ def is_finite(value) -> bool:
 
 
 def compute_pairwise_confidence_weights(
-    sim_results: Dict,
-    nsubs_per_site: List[int],
-    pairs: List[tuple],
-) -> Optional[List[float]]:
+    sim_results: dict,
+    nsubs_per_site: list[int],
+    pairs: list[tuple],
+) -> list[float] | None:
     """Compute per-edge confidence weights from pairwise population balance and DDG data.
 
     For each directed edge (i, j), extracts populations and DDG values from simulation results
@@ -136,10 +135,10 @@ MEASURED_SIGNAL = (None, 'barrier_pairs', 'skew_pairs', 'end_pairs')
 
 
 def compute_pairwise_measured_mask(
-    sim_results: Dict,
-    pairs: List[tuple],
-    linear_weights: Optional[List[float]],
-) -> List[List[float]]:
+    sim_results: dict,
+    pairs: list[tuple],
+    linear_weights: list[float] | None,
+) -> list[list[float]]:
     """Per-edge, per-bias-type mask: 1 where the run measured what sets that target.
 
     A run's biases are only evidence for a coefficient when the simulation

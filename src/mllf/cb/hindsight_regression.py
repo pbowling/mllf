@@ -10,7 +10,6 @@ import json
 import logging
 import random
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 import torch
 
@@ -72,7 +71,7 @@ DEFAULTS = {
 }
 
 
-def regression_config(bandit_cfg: Dict) -> Dict:
+def regression_config(bandit_cfg: dict) -> dict:
     """Return regression settings merged with their defaults."""
     cfg = dict(DEFAULTS)
     cfg.update(bandit_cfg.get('regression') or {})
@@ -81,8 +80,8 @@ def regression_config(bandit_cfg: Dict) -> Dict:
 
 # Replay set (pretraining runs)
 
-def _load_consensus(path: Optional[str], prep_dirs: Optional[set] = None,
-                    manifest=None) -> Optional[Dict]:
+def _load_consensus(path: str | None, prep_dirs: set | None = None,
+                    manifest=None) -> dict | None:
     """The pretraining's environment consensus, keyed by resolved prep path.
 
     Pretraining keys it by the prep path as it saw it (e.g.
@@ -110,7 +109,7 @@ def _load_consensus(path: Optional[str], prep_dirs: Optional[set] = None,
     return out
 
 
-def _pretraining_systems(cfg: Dict, manifest) -> Optional[set]:
+def _pretraining_systems(cfg: dict, manifest) -> set | None:
     """The combo directories pretraining built graphs for (resolved), or None
     (no restriction): from the pretrained model's pretraining_systems.json
     next to ``replay_manifest``, or from the keys of its
@@ -128,7 +127,7 @@ def _pretraining_systems(cfg: Dict, manifest) -> Optional[set]:
     return {str(Path(k).parent) for k in cons} if cons else None
 
 
-def _coverage_choice(cfg: Dict, manifest, verbose: bool = True) -> List[Tuple]:
+def _coverage_choice(cfg: dict, manifest, verbose: bool = True) -> list[tuple]:
     """(run, nsubs, pairs, weights) for ``replay_selection: coverage``: the
     planned runs (``replay_selection.plan_replay``), each with its hygiene
     weights kept only on the edges of the pairs it owns. Writes the plan's
@@ -161,7 +160,7 @@ def _coverage_choice(cfg: Dict, manifest, verbose: bool = True) -> List[Tuple]:
         try:
             metadata = json.loads((run_dir / 'metadata.json').read_text())
             sim = json.loads((run_dir / 'simulation_results.json').read_text())
-        except Exception:
+        except (OSError, ValueError):
             continue
         ns = metadata.get('nsubs_per_site')
         if not ns:
@@ -198,7 +197,7 @@ def _replay_info_path(cache) -> Path:
     return Path(str(cache) + '.json')
 
 
-def _check_replay_ligand(cfg: Dict, cache) -> None:
+def _check_replay_ligand(cfg: dict, cache) -> None:
     """A replay set's node inputs must be built like the model's
     (unimol.ligand_other_sites, unimol.site_size_input)."""
     info = _replay_info_path(cache)
@@ -210,7 +209,7 @@ def _check_replay_ligand(cfg: Dict, cache) -> None:
                              f"uses {cfg.get(key)}; set regression.replay_cache to a new file")
 
 
-def build_replay_set(cfg: Dict, seed: int = 0, verbose: bool = True) -> List[Tuple]:
+def build_replay_set(cfg: dict, seed: int = 0, verbose: bool = True) -> list[tuple]:
     """Sample pretraining runs and build (x, edge_index, targets [E,4], weights [E,4]).
 
     Weights are the data-hygiene pairwise weights (balance x measured mask), so
@@ -259,7 +258,7 @@ def build_replay_set(cfg: Dict, seed: int = 0, verbose: bool = True) -> List[Tup
 
     # Round-robin over datasets (the directory under pretraining/), one run
     # per combo directory, so no single large dataset dominates the replay.
-    by_ds: Dict[str, List[str]] = {}
+    by_ds: dict[str, list[str]] = {}
     for d in raw_dirs:
         parts = Path(d).parts
         ds = parts[parts.index('pretraining') + 1] if 'pretraining' in parts else parts[0]
@@ -276,7 +275,8 @@ def build_replay_set(cfg: Dict, seed: int = 0, verbose: bool = True) -> List[Tup
                 continue
             try:
                 runs = load_pretraining_runs(path)
-            except Exception:
+            except Exception as err:
+                log.warning(f"replay: could not load dataset {path}: {err}")
                 continue
             rng.shuffle(runs)
             for run in runs:
@@ -304,7 +304,7 @@ def build_replay_set(cfg: Dict, seed: int = 0, verbose: bool = True) -> List[Tup
 
     unimol = unimol_options({'unimol': cfg})   # the model's inputs, set by the trainer
     data = []
-    for n, (run, ns, pairs, weights) in enumerate(chosen):
+    for n, (run, _ns, _pairs, weights) in enumerate(chosen):
         run_dir = Path(run['run_dir'])
         try:
             emb, ei, ns2, _ = compute_unimol_embeddings_and_edges(
@@ -318,7 +318,8 @@ def build_replay_set(cfg: Dict, seed: int = 0, verbose: bool = True) -> List[Tup
                 continue
             data.append((emb.cpu(), ei.cpu(), torch.tensor(targets, dtype=torch.float32),
                          torch.tensor(weights, dtype=torch.float32)))
-        except Exception:
+        except Exception as err:
+            log.debug(f"replay: skipped {run_dir}: {err}")
             continue
         if verbose and (n + 1) % 200 == 0:
             log.debug(f"  replay: built {len(data)}/{n + 1}")
@@ -336,7 +337,7 @@ def build_replay_set(cfg: Dict, seed: int = 0, verbose: bool = True) -> List[Tup
 # Online buffer
 
 def online_item(x: torch.Tensor, edge_index: torch.Tensor, targets: torch.Tensor,
-                var: torch.Tensor) -> Optional[Tuple]:
+                var: torch.Tensor) -> tuple | None:
     """(x, edge_index, targets [E,4], weights [E,4]) with weights = 1/var (0 if inf)."""
     w = torch.where(torch.isfinite(var), 1.0 / var.clamp(min=1e-6), torch.zeros_like(var))
     if not (w > 0).any():
@@ -382,7 +383,7 @@ def _batch_loss(policy, items, ws, scale, device):
     return _weighted_sq(torch.cat(preds), torch.cat(targets), torch.cat(weights), scale)
 
 
-def residual_scale(policy, replay: List[Tuple], device, n: int = 200,
+def residual_scale(policy, replay: list[tuple], device, n: int = 200,
                    seed: int = 0) -> torch.Tensor:
     """Per-dim weighted RMS residual of the current model on replay data: the
     unit each dim's error is measured in, so the four heads count comparably."""
@@ -401,9 +402,9 @@ def residual_scale(policy, replay: List[Tuple], device, n: int = 200,
     return (num / den.clamp(min=1e-9)).sqrt().clamp(min=0.05)
 
 
-def regression_step(policy, online: List[Tuple], replay: List[Tuple], cfg: Dict,
+def regression_step(policy, online: list[tuple], replay: list[tuple], cfg: dict,
                     device: str = 'cpu', seed: int = 0,
-                    scale: Optional[torch.Tensor] = None) -> Dict:
+                    scale: torch.Tensor | None = None) -> dict:
     """Gradient steps on trunks + output weights; re-seed the Bayesian heads.
 
     Each source's error is measured in its own unit: per dim, its weighted RMS

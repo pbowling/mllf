@@ -34,17 +34,20 @@ class WarningSummary:
             self.example.setdefault(key, (text, filename, lineno))
 
     def __enter__(self):
+        """Start collecting warnings."""
         self._orig = warnings.showwarning
         warnings.showwarning = self._collect
         return self
 
     def __exit__(self, *exc):
+        """Stop collecting and, if no exception is raised, report."""
         warnings.showwarning = self._orig
         if exc[0] is None:
             self.report()
         return False
 
     def report(self) -> None:
+        """Log each kind of warning collected, most frequent first, with a count."""
         if not self.counts:
             return
         log.warning(f"Warning Summary ({sum(self.counts.values())} total occurrences, "

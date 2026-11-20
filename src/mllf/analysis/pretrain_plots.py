@@ -1,5 +1,4 @@
 """Figures of a pretrained model (``mllf.analysis.pretrain``)."""
-from typing import Dict, List, Tuple
 
 import numpy as np
 
@@ -21,7 +20,7 @@ def _plt():
     return plt
 
 
-def metrics(actual: np.ndarray, pred: np.ndarray) -> Dict[str, float]:
+def metrics(actual: np.ndarray, pred: np.ndarray) -> dict[str, float]:
     """N, R² (1 - SS_res / SS_tot), Pearson r, MUE and RMSE."""
     n = len(actual)
     if n < 2:
@@ -140,7 +139,7 @@ def parity_system(df, system: str):
 
 # embeddings
 
-def substituent_table(records: List[Dict], full: bool = False):
+def substituent_table(records: list[dict], full: bool = False):
     """One row per substituent with its embedding (mean over the runs that
     hold it). By default a substituent of a system (family) is one row
     whatever its environment, with its 512-D Uni-Mol ligand embedding; with
@@ -166,7 +165,7 @@ def substituent_table(records: List[Dict], full: bool = False):
     return df, X
 
 
-def pca(X: np.ndarray, n: int = 10) -> Tuple[np.ndarray, np.ndarray]:
+def pca(X: np.ndarray, n: int = 10) -> tuple[np.ndarray, np.ndarray]:
     """(scores [N, n], percent of variance per component [n])."""
     Xc = X - X.mean(axis=0)
     _, s, vt = np.linalg.svd(Xc, full_matrices=False)
@@ -284,7 +283,7 @@ def _family(subs, group):
     return subs.loc[subs['group'] == group, 'family'].iloc[0]
 
 
-def similarity_heatmap(systems: List[str], D: np.ndarray):
+def similarity_heatmap(systems: list[str], D: np.ndarray):
     """Distance between systems' substituents (``system_distances``); darker
     = more similar. Systems are ordered by family."""
     if len(systems) < 2:
@@ -309,7 +308,7 @@ def similarity_heatmap(systems: List[str], D: np.ndarray):
 
 # dataset statistics
 
-def dataset_stats(stats: Dict, df):
+def dataset_stats(stats: dict, df):
     """Collected runs per dataset (A), substituents per run (B), sites per
     run (C) and the distribution of each scored coefficient (D-G)."""
     plt = _plt()
@@ -358,8 +357,8 @@ def dataset_stats(stats: Dict, df):
     return fig
 
 
-def nearest_systems(systems: List[str], D: np.ndarray, families: Dict[str, str],
-                    k: int = 3) -> Dict[str, List[Tuple[str, float]]]:
+def nearest_systems(systems: list[str], D: np.ndarray, families: dict[str, str],
+                    k: int = 3) -> dict[str, list[tuple[str, float]]]:
     """Each system's ``k`` nearest systems of other families."""
     out = {}
     for a, s in enumerate(systems):

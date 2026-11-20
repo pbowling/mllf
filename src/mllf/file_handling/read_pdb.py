@@ -33,15 +33,23 @@ from __future__ import annotations
 import re
 import warnings
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
 from mllf.file_handling.read_rtf import infer_element_from_cgenff_type
 
 
+# Elements accepted from the PDB element column. Anything else is a stray
+# character from a segment-name field that overlaps the column (e.g. the
+# trailing letter of a CHARMM segment such as 'LIGB').
+_VALID_ELEMENTS = {
+    'H', 'C', 'N', 'O', 'F', 'S', 'P', 'B', 'I', 'K',
+    'Cl', 'Br', 'Al', 'Se', 'Na', 'Ca', 'Mg', 'Zn', 'Fe',
+}
+
+
 def parse_pdb_file(
-        pdb_path: str, rtf_data: Optional[dict] = None) -> Tuple[List[List[float]], List[str]]:
+        pdb_path: str, rtf_data: dict | None = None) -> tuple[list[list[float]], list[str]]:
     """Parse PDB file to extract coordinates and elements.
 
     Uses a three-tier parsing strategy:
@@ -97,7 +105,7 @@ def parse_pdb_file(
                             f"Element mismatch in {pdb_path} at atom {atom_index}: "
                             f"RDKit -> '{element}' but CGenFF type '{cgenff_type}' -> "
                             f"'{cgenff_element}'. "
-                            f"Using CGenFF element '{cgenff_element}'."
+                            f"Using CGenFF element '{cgenff_element}'.", stacklevel=2
                         )
                         elements[atom_index] = cgenff_element
 
@@ -111,7 +119,7 @@ def parse_pdb_file(
     atom_index = 0
     parse_errors = []
 
-    with open(pdb_path, 'r') as f:
+    with open(pdb_path) as f:
         for line in f:
             if not line.startswith('ATOM'):
                 continue
@@ -163,7 +171,7 @@ def parse_pdb_file(
             if atom_name is None or x is None:
                 error_msg = f"Failed to parse PDB line in {pdb_path}: {line.strip()}"
                 parse_errors.append(error_msg)
-                warnings.warn(error_msg)
+                warnings.warn(error_msg, stacklevel=2)
                 continue
 
             # Skip CHARMM pseudo-atoms (lone pairs and dummy atoms).
@@ -184,13 +192,6 @@ def parse_pdb_file(
                 if raw_col and raw_col.replace(' ', '').isalpha():
                     # Normalize capitalization: 'BR' -> 'Br', 'CL' -> 'Cl', 'C' -> 'C', etc.
                     norm = raw_col.capitalize()
-                    # Validate against the known chemistry vocabulary to reject
-                    # stray characters from segment-name fields that overlap this column
-                    # (e.g. the trailing letter of a CHARMM segment such as 'LIGB').
-                    _VALID_ELEMENTS = {
-                        'H', 'C', 'N', 'O', 'F', 'S', 'P', 'B', 'I', 'K',
-                        'Cl', 'Br', 'Al', 'Se', 'Na', 'Ca', 'Mg', 'Zn', 'Fe',
-                    }
                     if norm in _VALID_ELEMENTS:
                         element_from_column = norm
                         element = norm
@@ -210,7 +211,8 @@ def parse_pdb_file(
 
                 if element is None:
                     warnings.warn(
-                        f"Could not determine element for atom {atom_name} in {pdb_path}")
+                        f"Could not determine element for atom {atom_name} in {pdb_path}",
+                        stacklevel=2)
                     element = 'H'  # Default fallback
 
             # Cross-validate with CGenFF atom type if available
@@ -225,7 +227,7 @@ def parse_pdb_file(
                         f"Element mismatch in {pdb_path}: "
                         f"PDB atom '{atom_name}' -> '{element}' but CGenFF type '{cgenff_type}' "
                         f"-> '{cgenff_element}'. "
-                        f"Using CGenFF element '{cgenff_element}'."
+                        f"Using CGenFF element '{cgenff_element}'.", stacklevel=2
                     )
                     element = cgenff_element  # Trust CGenFF over PDB parsing
 
@@ -242,7 +244,7 @@ def parse_pdb_file(
     return coordinates, elements
 
 
-def extract_site_number(pdb_path: str) -> Optional[int]:
+def extract_site_number(pdb_path: str) -> int | None:
     """Extract site number from PDB filename.
 
     Args:
@@ -258,9 +260,9 @@ def extract_site_number(pdb_path: str) -> Optional[int]:
     return None
 
 
-def find_duplicate_atoms(coords1: List[List[float]],
-                         coords2: List[List[float]],
-                         tolerance: float = 1e-4) -> List[int]:
+def find_duplicate_atoms(coords1: list[list[float]],
+                         coords2: list[list[float]],
+                         tolerance: float = 1e-4) -> list[int]:
     """Find indices in coords2 that duplicate atoms in coords1.
 
     Two atoms are considered duplicates if their coordinates match within tolerance.
@@ -290,10 +292,10 @@ def find_duplicate_atoms(coords1: List[List[float]],
     return duplicate_indices
 
 
-def remove_duplicate_atoms(coords: List[List[float]],
-                           elements: List[str],
-                           core_coords: List[List[float]],
-                           tolerance: float = 1e-4) -> Tuple[List[List[float]], List[str]]:
+def remove_duplicate_atoms(coords: list[list[float]],
+                           elements: list[str],
+                           core_coords: list[list[float]],
+                           tolerance: float = 1e-4) -> tuple[list[list[float]], list[str]]:
     """Remove atoms from coords/elements that duplicate atoms in core_coords.
 
     Args:
@@ -318,7 +320,7 @@ def remove_duplicate_atoms(coords: List[List[float]],
     return filtered_coords, filtered_elements
 
 
-def combine_pdb_files(pdb_files: List[str]) -> Tuple[List[List[float]], List[str], List[int]]:
+def combine_pdb_files(pdb_files: list[str]) -> tuple[list[list[float]], list[str], list[int]]:
     """Combine multiple PDB files into coordinate and element lists.
 
     Args:
@@ -343,7 +345,7 @@ def combine_pdb_files(pdb_files: List[str]) -> Tuple[List[List[float]], List[str
     return all_coords, all_elements, atom_counts
 
 
-def calculate_min_distance(coords1: List[List[float]], coords2: List[List[float]]) -> float:
+def calculate_min_distance(coords1: list[list[float]], coords2: list[list[float]]) -> float:
     """Calculate minimum distance between two sets of coordinates.
 
     Args:
@@ -371,8 +373,8 @@ def calculate_min_distance(coords1: List[List[float]], coords2: List[List[float]
 
 
 def find_nearby_pdbs(target_pdb: str,
-                     candidate_pdbs: List[str],
-                     cutoff: float = 5.1) -> List[str]:
+                     candidate_pdbs: list[str],
+                     cutoff: float = 5.1) -> list[str]:
     """Find PDB files with atoms within cutoff distance of target PDB.
 
     This function determines which additional PDB files should be included
@@ -404,7 +406,7 @@ def find_nearby_pdbs(target_pdb: str,
 
 def find_reference_subs_from_other_sites(target_pdb: str,
                                          prep_dir: str,
-                                         cutoff: float = 5.1) -> List[str]:
+                                         cutoff: float = 5.1) -> list[str]:
     """Find reference substituents (sub1) from other sites within cutoff distance.
 
     For multi-site systems, this function identifies which OTHER sites have their
@@ -443,7 +445,7 @@ def find_reference_subs_from_other_sites(target_pdb: str,
     return nearby_refs
 
 
-def parse_pdb_dir(directory: str, pattern: str = '*.pdb') -> Dict[str, Dict[str, object]]:
+def parse_pdb_dir(directory: str, pattern: str = '*.pdb') -> dict[str, dict[str, object]]:
     """Parse all PDB files in a directory and return a mapping keyed by filename.
 
     Args:
@@ -460,7 +462,7 @@ def parse_pdb_dir(directory: str, pattern: str = '*.pdb') -> Dict[str, Dict[str,
                 'filepath': str
             }
     """
-    results: Dict[str, Dict[str, object]] = {}
+    results: dict[str, dict[str, object]] = {}
 
     # Use pathlib for cleaner path handling
     dir_path = Path(directory)

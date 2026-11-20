@@ -16,6 +16,7 @@ EPILOG = ('Examples:\n'
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the ``mllf scout`` arguments to ``parser``."""
     parser.add_argument('config', help='workflow YAML (systems, combo sets, curriculum)')
     parser.add_argument('--out', required=True, metavar='DIR',
                         help='scouting directory (runs, scout_summary.json, pair_priority.json)')
@@ -38,6 +39,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
+    """Run ``mllf scout`` with the parsed ``args``."""
     import yaml
 
     from mllf.cb.bandit_config import with_hindsight_defaults
@@ -64,6 +66,7 @@ def run(args: argparse.Namespace) -> int:
 
 
 def main(argv=None):
+    """Parse ``argv`` (default: the command line) and run ``mllf scout``."""
     from mllf.cli.common import run_command
     parser = argparse.ArgumentParser(description=DESCRIPTION, epilog=EPILOG,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)

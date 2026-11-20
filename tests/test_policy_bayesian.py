@@ -257,7 +257,7 @@ class TestPreactivationScaling:
                               use_dual_embeddings=True, use_bayesian_heads=True)
         emb, edge_index, edge_type = self._toy_graph()
 
-        for d, mlp in enumerate(policy.edge_mlp.mlps):
+        for _d, mlp in enumerate(policy.edge_mlp.mlps):
             mlp.bayesian_head.mu.data.fill_(50.0)  # deliberately huge pre-activation weights
 
         actions, mean, _ = policy.get_actions_thompson(

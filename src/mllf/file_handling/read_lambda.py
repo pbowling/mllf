@@ -9,7 +9,6 @@ faster than parsing the ``traj lamb print`` lines of the output, and it
 holds every frame even when the output was cut short.
 """
 from pathlib import Path
-from typing import Dict, Tuple
 
 import numpy as np
 
@@ -17,7 +16,7 @@ import numpy as np
 AKMA_PS = 0.04888821          # one AKMA time unit in ps
 
 
-def _record(buf: bytes, pos: int) -> Tuple[bytes, int]:
+def _record(buf: bytes, pos: int) -> tuple[bytes, int]:
     n = int(np.frombuffer(buf, '<i4', 1, pos)[0])
     end = pos + 4 + n
     if end + 4 > len(buf) or int(np.frombuffer(buf, '<i4', 1, end)[0]) != n:
@@ -25,7 +24,7 @@ def _record(buf: bytes, pos: int) -> Tuple[bytes, int]:
     return buf[pos + 4:end], end + 4
 
 
-def read_lmd(path) -> Tuple[np.ndarray, Dict]:
+def read_lmd(path) -> tuple[np.ndarray, dict]:
     """(lambda frames, header) of one ``.lmd`` file.
 
     Frames are float32, one row per saved frame and one column per

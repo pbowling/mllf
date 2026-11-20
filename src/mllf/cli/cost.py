@@ -13,6 +13,7 @@ EPILOG = 'Example: mllf cost training/checkpoints_x --pretraining-root pretraini
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the ``mllf cost`` arguments to ``parser``."""
     parser.add_argument('checkpoint_dir', help='online run output dir (holds cost_ledger.json)')
     parser.add_argument('--pretraining-root', default=None,
                         help='pretraining datasets dir, for ALF cost (omit to skip ALF)')
@@ -20,6 +21,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def run(args: argparse.Namespace) -> None:
+    """Run ``mllf cost`` with the parsed ``args``."""
     from mllf.cb.cost_ledger import (
         LEDGER_FILE,
         alf_cost,
@@ -55,6 +57,7 @@ def run(args: argparse.Namespace) -> None:
 
 
 def main(argv=None):
+    """Parse ``argv`` (default: the command line) and run ``mllf cost``."""
     from mllf.cli.common import run_command
     parser = argparse.ArgumentParser(description=DESCRIPTION, epilog=EPILOG)
     add_arguments(parser)

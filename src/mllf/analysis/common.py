@@ -4,8 +4,8 @@ import logging
 import os
 import pickle
 import tempfile
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Sequence
 
 
 log = logging.getLogger(__name__)
@@ -28,7 +28,7 @@ def require_plotting() -> None:
     logging.getLogger('matplotlib.font_manager').setLevel(logging.ERROR)
 
 
-def environment_of(system: str, solvent_state: Optional[str] = None) -> str:
+def environment_of(system: str, solvent_state: str | None = None) -> str:
     """'vacuum', 'solvent' or 'protein', from the system's solvent_state when
     given, else from its name's suffix."""
     state = (solvent_state or '').lower()
@@ -46,22 +46,25 @@ def environment_of(system: str, solvent_state: Optional[str] = None) -> str:
     return 'solvent'
 
 
-def system_order(systems: Iterable[str], env: Optional[Dict[str, str]] = None) -> List[str]:
+def system_order(systems: Iterable[str], env: dict[str, str] | None = None) -> list[str]:
     """Systems by environment (vacuum, solvent, protein), then name."""
     env = env or {}
     rank = {e: i for i, e in enumerate(ENVIRONMENTS)}
     return sorted(set(systems), key=lambda s: (rank[env.get(s) or environment_of(s)], s))
 
 
-def load_cache(path: Path) -> Dict:
+def load_cache(path: Path) -> dict:
+    """A pickled analysis cache, or {} if it is missing or unreadable."""
     try:
         with open(path, 'rb') as f:
             return pickle.load(f)
-    except Exception:
+    except (OSError, EOFError, pickle.UnpicklingError):
         return {}
 
 
-def save_cache(path: Path, data: Dict) -> None:
+def save_cache(path: Path, data: dict) -> None:
+    """Pickle ``data`` to ``path`` through a temporary file, so readers never
+    see a partial cache."""
     path.parent.mkdir(parents=True, exist_ok=True)
     # a temporary file of its own: analyses running at once share caches
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + '.', suffix='.tmp')
@@ -80,7 +83,7 @@ class Output:
     ``report.txt``. ``only`` limits which figures (or folders of figures)
     are made."""
 
-    def __init__(self, out_dir, only: Optional[Sequence[str]] = None, fmt: str = 'png',
+    def __init__(self, out_dir, only: Sequence[str] | None = None, fmt: str = 'png',
                  grayscale: bool = False):
         if fmt not in FORMATS:
             raise ValueError(f"figure format {fmt!r}; choose from {', '.join(FORMATS)}")
@@ -92,15 +95,15 @@ class Output:
         for d in (self.figures, self.tables):
             d.mkdir(parents=True, exist_ok=True)
         self.only = set(only) if only else None
-        self.written: List[str] = []
-        self.skipped: Dict[str, str] = {}
+        self.written: list[str] = []
+        self.skipped: dict[str, str] = {}
 
     def wanted(self, name: str) -> bool:
         """``name`` is selected; a name in a folder (``parity_systems/x``) is
         selected by its folder."""
         return self.only is None or name in self.only or name.split('/')[0] in self.only
 
-    def figure(self, name: str, make: Callable[[], Optional[object]]) -> None:
+    def figure(self, name: str, make: Callable[[], object | None]) -> None:
         """Make and save one figure. ``make`` returns the matplotlib figure, or
         None (or raises ValueError) when the data cannot support it."""
         if not self.wanted(name):
@@ -125,17 +128,19 @@ class Output:
         log.info(f"  {name}")
 
     def table(self, name: str, df) -> Path:
+        """Write ``df`` to ``tables/<name>.csv`` and return the path."""
         path = self.tables / f'{name}.csv'
         df.to_csv(path, index=False)
         return path
 
     def report(self, text: str) -> Path:
+        """Write the text report to ``report.txt`` and return the path."""
         path = self.dir / 'report.txt'
         path.write_text(text)
         return path
 
 
-def table_text(rows: List[Sequence], header: Sequence[str]) -> str:
+def table_text(rows: list[Sequence], header: Sequence[str]) -> str:
     """A plain-text table with aligned columns (numbers right-aligned)."""
     cells = [[str(h) for h in header]] + [[_cell(v) for v in r] for r in rows]
     widths = [max(len(r[i]) for r in cells) for i in range(len(header))]

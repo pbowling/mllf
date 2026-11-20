@@ -3,7 +3,6 @@
 Every function returns a matplotlib figure, or None when the run has no data
 for it; ``Output.figure`` saves it (``mllf.analysis.style``).
 """
-from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -66,7 +65,7 @@ _OUTCOME_FILLS = [
 ]
 
 
-def _outcome_styles(order: List[str]) -> Dict[str, Dict]:
+def _outcome_styles(order: list[str]) -> dict[str, dict]:
     fills = list(_OUTCOME_FILLS)
     if 'passed with previous run' in order:    # a second pass: the lighter green
         fills.insert(1, {'color': bs.PALETTE['sage'], 'hatch': '\\\\\\'})
@@ -107,7 +106,7 @@ def outcomes_by_epoch(runs):
     return fig
 
 
-def outcomes_by_system(runs, env: Dict[str, str]):
+def outcomes_by_system(runs, env: dict[str, str]):
     """Number of training runs per system by outcome: pair runs (left) and
     group runs (right)."""
     if runs is None or runs.empty:
@@ -160,8 +159,8 @@ def _lighten(color, amount: float = 0.55) -> str:
     return to_hex([c + (1 - c) * amount for c in to_rgb(color)])
 
 
-def stage_timeline(stage_rows, stage_state: Dict[str, Dict], stage_names: List[str],
-                   env: Dict[str, str], group_totals: Optional[Dict[str, int]] = None):
+def stage_timeline(stage_rows, stage_state: dict[str, dict], stage_names: list[str],
+                   env: dict[str, str], group_totals: dict[str, int] | None = None):
     """Per system, the epochs it spent in each stage: solid where the system
     met the stage's criterion (converged), lighter and hatched where it did
     not (stopped at the stage's epoch limit, or still running). A diamond
@@ -183,7 +182,7 @@ def stage_timeline(stage_rows, stage_state: Dict[str, Dict], stage_names: List[s
     last = int(stage_rows['epoch'].max())
     for y, s in enumerate(systems):
         rows = stage_rows[stage_rows['system'] == s].sort_values('epoch')
-        for stage, seg in rows.groupby((rows['stage'] != rows['stage'].shift()).cumsum()):
+        for _stage, seg in rows.groupby((rows['stage'] != rows['stage'].shift()).cumsum()):
             name = seg['stage'].iloc[0]
             lo, hi = seg['epoch'].min(), seg['epoch'].max()
             face = color.get(name, fills[0])['color']
@@ -249,7 +248,7 @@ def _convergence_legend(ax, **kw):
     return ax.legend(handles=handles, **kw)
 
 
-def convergence_systems(sys_df, env: Dict[str, str]):
+def convergence_systems(sys_df, env: dict[str, str]):
     """Per system, simulated ns to convergence for MLLF and ALF. Solid bars:
     converged (every group passed); hatched bars: never converged, showing
     every ns that method ran. ALF bars cover the same systems' ALF datasets."""
@@ -294,7 +293,7 @@ def _value_labels(ax, y, values) -> None:
 PANELS_PER_PAGE = 12
 
 
-def convergence_group_pages(grp_df, env: Dict[str, str]) -> List[List[str]]:
+def convergence_group_pages(grp_df, env: dict[str, str]) -> list[list[str]]:
     """The systems of each page of ``convergence_groups`` (PANELS_PER_PAGE each)."""
     if grp_df is None or grp_df.empty:
         return []
@@ -302,7 +301,7 @@ def convergence_group_pages(grp_df, env: Dict[str, str]) -> List[List[str]]:
     return [systems[k:k + PANELS_PER_PAGE] for k in range(0, len(systems), PANELS_PER_PAGE)]
 
 
-def convergence_groups(grp_df, sys_df, env: Dict[str, str], systems: Optional[List[str]] = None,
+def convergence_groups(grp_df, sys_df, env: dict[str, str], systems: list[str] | None = None,
                        ncols: int = 3):
     """One panel per system (``systems``, default all): per group, simulated
     ns to pass the group test for MLLF (its group runs plus its share of its

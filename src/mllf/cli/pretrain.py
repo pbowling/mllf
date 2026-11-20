@@ -5,7 +5,6 @@ import logging
 import random
 import sys
 from pathlib import Path
-from typing import Dict, List
 
 
 log = logging.getLogger(__name__)
@@ -16,6 +15,7 @@ EPILOG = ("Example: mllf pretrain --pretraining-dir pretraining/14benz_solv "
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the ``mllf pretrain`` arguments to ``parser``."""
     parser.add_argument(
         "--pretraining-dir",
         type=str,
@@ -278,7 +278,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _emphasis(entries) -> Dict[str, float]:
+def _emphasis(entries) -> dict[str, float]:
     """--emphasize-systems NAME:WEIGHT entries as {name: weight}."""
     system_emphasis = {}
     for entry in entries or []:
@@ -297,7 +297,7 @@ def _emphasis(entries) -> Dict[str, float]:
     return system_emphasis
 
 
-def _pretraining_dirs(args) -> List[str]:
+def _pretraining_dirs(args) -> list[str]:
     from mllf.pretrain.runs import read_manifest
     if args.manifest_file:
         if args.pretraining_dir:
@@ -324,6 +324,7 @@ def _pretraining_dirs(args) -> List[str]:
 
 
 def run(args: argparse.Namespace) -> None:
+    """Run ``mllf pretrain`` with the parsed ``args``."""
     from mllf.log import log_to_file
     from mllf.pretrain.trainer import LOG_FILE
 
@@ -334,7 +335,7 @@ def run(args: argparse.Namespace) -> None:
         _run(args, dirs)
 
 
-def _write_manifest(output_dir: Path, dirs: List[str]) -> None:
+def _write_manifest(output_dir: Path, dirs: list[str]) -> None:
     """pretraining_manifest.json: the directories pretraining read, as absolute
     paths (the regression replay's bandit.regression.replay_manifest)."""
     import json
@@ -343,14 +344,14 @@ def _write_manifest(output_dir: Path, dirs: List[str]) -> None:
                                indent=1))
 
 
-def _run(args: argparse.Namespace, dirs: List[str]) -> None:
+def _run(args: argparse.Namespace, dirs: list[str]) -> None:
     import yaml
 
     from mllf.pretrain.config import PretrainOptions
     from mllf.pretrain.runs import load_runs_from_dirs
     from mllf.pretrain.trainer import pretrain_with_runs
 
-    with open(args.config, 'r') as f:
+    with open(args.config) as f:
         config = yaml.safe_load(f)
     all_runs = load_runs_from_dirs(dirs)
     log.info(f"\nTotal runs from all directories: {len(all_runs)}")
@@ -405,6 +406,7 @@ def _analyze(args: argparse.Namespace) -> None:
 
 
 def main(argv=None):
+    """Parse ``argv`` (default: the command line) and run ``mllf pretrain``."""
     from mllf.cli.common import run_command
     parser = argparse.ArgumentParser(description=DESCRIPTION, epilog=EPILOG)
     add_arguments(parser)

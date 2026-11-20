@@ -17,7 +17,6 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -39,14 +38,14 @@ def profile(values, lo: float = 0.0, hi: float = 1.0):
     return (edges[:-1] + edges[1:]) / 2, g, h
 
 
-def _site_columns(labels: List[Tuple[int, int]]):
-    sites: Dict[int, List[Tuple[int, int]]] = {}
+def _site_columns(labels: list[tuple[int, int]]):
+    sites: dict[int, list[tuple[int, int]]] = {}
     for col, (site, sub) in enumerate(labels):
         sites.setdefault(site, []).append((col, sub))
     return sorted(sites.items())
 
 
-def run_profiles(output_file: Path, labels: List[Tuple[int, int]]):
+def run_profiles(output_file: Path, labels: list[tuple[int, int]]):
     """{site: ({sub: profile}, {(sub i, sub j): profile or None})}, frames."""
     from mllf.file_handling.read_output import parse_lambda_trajectory
     _, frames = parse_lambda_trajectory(Path(output_file).read_text(errors='replace'))
@@ -66,14 +65,15 @@ def run_profiles(output_file: Path, labels: List[Tuple[int, int]]):
     return out, len(F)
 
 
-def combo_labels(name: str) -> List[Tuple[int, int]]:
+def combo_labels(name: str) -> list[tuple[int, int]]:
+    """(site, sub) labels in a combo directory's name (``site<i>_subs_<j>_<k>...``)."""
     labels = []
     for m in re.finditer(r'site(\d+)_subs_([\d_]+?)(?=__site|$)', name):
         labels += [(int(m.group(1)), int(x)) for x in m.group(2).strip('_').split('_')]
     return labels
 
 
-def pairs_passing(sim_results: Dict, nsubs: List[int]) -> Tuple[int, int]:
+def pairs_passing(sim_results: dict, nsubs: list[int]) -> tuple[int, int]:
     """(pairs passing the pair success test for the run's length, pairs)."""
     import torch
 
@@ -88,7 +88,7 @@ def pairs_passing(sim_results: Dict, nsubs: List[int]) -> Tuple[int, int]:
     return int(sum(bool(ok[k]) for k in half)), len(half)
 
 
-def best_alf_run(dataset: Path, cache: Optional[Dict] = None) -> Optional[Dict]:
+def best_alf_run(dataset: Path, cache: dict | None = None) -> dict | None:
     """ALF's best full-length run of a group dataset (module docstring),
     remembered in ``cache`` (keyed by the dataset path)."""
     from mllf.pretrain.rewards import run_length
@@ -112,7 +112,7 @@ def best_alf_run(dataset: Path, cache: Optional[Dict] = None) -> Optional[Dict]:
     return best
 
 
-def group_runs(data, pretraining_root=None, systems=None) -> List[Dict]:
+def group_runs(data, pretraining_root=None, systems=None) -> list[dict]:
     """Each passed group's MLLF run (of ``systems``, default every system),
     with ALF's best run of the same group when the stage's groups are ALF's
     (``OnlineData.alf_group_systems``). ALF's best runs are cached next to
@@ -173,7 +173,7 @@ RUN_STYLE = {'MLLF': dict(color=bs.PALETTE['plum'], ls='-'),
              'ALF': dict(color=bs.PALETTE['orange'], ls='--')}
 
 
-def _sub_style(i: int) -> Dict:
+def _sub_style(i: int) -> dict:
     return {'color': SUB_COLORS[i % len(SUB_COLORS)],
             'ls': SUB_LINESTYLES[i % len(SUB_LINESTYLES)]}
 
@@ -196,7 +196,7 @@ def _shared_top(axes, curves) -> None:
         ax._bowling_no_snap = True
 
 
-def profile_figure(rec: Dict, site: int, mllf_prof, alf_prof):
+def profile_figure(rec: dict, site: int, mllf_prof, alf_prof):
     """One site of one group: 1D profiles of the MLLF run (A) and ALF's run
     (B, when available) on one y scale, then the transition profile of each
     pair (MLLF solid, ALF dashed), titled "i / j" with x = 1 at substituent i.
@@ -264,7 +264,7 @@ def profile_figure(rec: Dict, site: int, mllf_prof, alf_prof):
     return fig
 
 
-def figures(rec: Dict):
+def figures(rec: dict):
     """[(name, figure)] of one group, one per site."""
     mllf, _ = run_profiles(rec['run'] / 'output.out', rec['labels'])
     alf = None

@@ -13,10 +13,12 @@ EPILOG = ('Example: mllf train examples/minimal/workflow.yaml\n'
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the ``mllf train`` arguments to ``parser``."""
     parser.add_argument('config', help='Path to workflow YAML config file')
 
 
 def run(args: argparse.Namespace) -> None:
+    """Run ``mllf train`` with the parsed ``args``."""
     from mllf.cb.training_loop import run_training
 
     # -v turns on the config's verbose detail (as 'verbose: true' does)
@@ -24,6 +26,7 @@ def run(args: argparse.Namespace) -> None:
 
 
 def main(argv=None):
+    """Parse ``argv`` (default: the command line) and run ``mllf train``."""
     from mllf.cli.common import run_command
     parser = argparse.ArgumentParser(description=DESCRIPTION, epilog=EPILOG,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)

@@ -33,7 +33,6 @@ import logging
 import re
 import shutil
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 import torch
 
@@ -58,7 +57,7 @@ from mllf.file_handling.write_bias_coeff import write_variables_from_actions
 log = logging.getLogger(__name__)
 
 
-def input_dir_labels(combo_dir) -> List[Tuple[int, int]]:
+def input_dir_labels(combo_dir) -> list[tuple[int, int]]:
     """(site, sub) per node for a directory whose substituent files carry their
     original numbers (a system's input dir): sorted by site, then sub, the
     node order ``build_graph_and_data`` uses."""
@@ -72,7 +71,7 @@ def input_dir_labels(combo_dir) -> List[Tuple[int, int]]:
     return sorted(found)
 
 
-def export_final_biases(policy, system_cfg: Dict, config: Dict, bandit_state: Optional[Dict],
+def export_final_biases(policy, system_cfg: dict, config: dict, bandit_state: dict | None,
                         out_dir, device: str = 'cpu', combo_dir=None,
                         dims=BIAS_DIMS) -> Path:
     """Write production biases for one system (see module docstring).
@@ -133,9 +132,9 @@ def export_final_biases(policy, system_cfg: Dict, config: Dict, bandit_state: Op
 UNCONVERGED_SUFFIX = '_unconverged'
 
 
-def group_confidence(system: str, group_combo, ref_keys: set, bandit_state: Optional[Dict],
-                     stage: str, adv: Dict,
-                     prior_sd: Optional[Dict[str, float]] = None) -> List[Dict]:
+def group_confidence(system: str, group_combo, ref_keys: set, bandit_state: dict | None,
+                     stage: str, adv: dict,
+                     prior_sd: dict[str, float] | None = None) -> list[dict]:
     """Per within-site pair of a group: reference or not, status (resolved /
     run, not resolved / never run), visits and good runs in ``stage``, and the
     b / c offset posterior sd (the prior sd when never measured)."""
@@ -161,8 +160,8 @@ def group_confidence(system: str, group_combo, ref_keys: set, bandit_state: Opti
     return rows
 
 
-def label_group_export(group_dir, system: str, group_combo, passed_run: Optional[str],
-                       rows: List[Dict]) -> Path:
+def label_group_export(group_dir, system: str, group_combo, passed_run: str | None,
+                       rows: list[dict]) -> Path:
     """Write CONFIDENCE.txt / confidence.json into an exported group directory
     and rename it ``<group>_unconverged`` if the group never passed. Returns
     the (possibly renamed) directory. Idempotent."""
@@ -197,7 +196,7 @@ def label_group_export(group_dir, system: str, group_combo, passed_run: Optional
     return target
 
 
-def label_final_biases(checkpoint_dir, config: Dict, systems: Optional[List[str]] = None) -> int:
+def label_final_biases(checkpoint_dir, config: dict, systems: list[str] | None = None) -> int:
     """Label every exported group of a run (``final_biases/<system>/<group>``)
     from its system_stages.json and bandit_state.json (see
     ``label_group_export``). Returns the number of groups labelled."""

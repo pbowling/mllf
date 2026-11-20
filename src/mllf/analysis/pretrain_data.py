@@ -20,7 +20,6 @@ import logging
 import random
 from collections import defaultdict
 from pathlib import Path
-from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -31,7 +30,7 @@ BIASES = ('linear', 'quadratic', 'skew', 'end')
 CANDIDATES_PER_DATASET = 50       # runs read per dataset (at random) before ranking
 
 
-def model_files(model_dir: Path, model: Optional[str] = None) -> Path:
+def model_files(model_dir: Path, model: str | None = None) -> Path:
     """The checkpoint to analyze: ``model``, else best_policy_bayesian.pt,
     else best_policy.pt."""
     if model:
@@ -42,7 +41,7 @@ def model_files(model_dir: Path, model: Optional[str] = None) -> Path:
     raise FileNotFoundError(f"no best_policy_bayesian.pt or best_policy.pt in {model_dir}")
 
 
-def manifest_dirs(model_dir: Path) -> List[Path]:
+def manifest_dirs(model_dir: Path) -> list[Path]:
     """The pretraining directories of the model's manifest. Relative entries
     are resolved against the working directory, the model directory and its
     parents (whichever holds the first entry)."""
@@ -69,7 +68,7 @@ def manifest_dirs(model_dir: Path) -> List[Path]:
             for d in dirs]
 
 
-def model_settings(model_dir: Path, config_path: Optional[str] = None):
+def model_settings(model_dir: Path, config_path: str | None = None):
     """UnimolSettings of the model: pretrain_metadata.json over the config's
     unimol block (the config supplies the embedding cache)."""
     import yaml
@@ -93,7 +92,7 @@ def model_settings(model_dir: Path, config_path: Optional[str] = None):
     return UnimolSettings.from_config({'unimol': unimol}), {**config, 'unimol': unimol}
 
 
-def load_model(path: Path, config: Dict, device: str):
+def load_model(path: Path, config: dict, device: str):
     """The checkpoint's UnimolPolicy, in eval mode."""
     import torch
 
@@ -109,7 +108,7 @@ def load_model(path: Path, config: Dict, device: str):
     return policy.eval()
 
 
-def good_mask(sim_results: Dict, pairs: List, reward_config: Dict) -> np.ndarray:
+def good_mask(sim_results: dict, pairs: list, reward_config: dict) -> np.ndarray:
     """[E, 4] bool: whether each pair's coefficient of each bias type is a
     target to score against (module docstring)."""
     import math
@@ -160,15 +159,15 @@ def _scored_runs(task):
     return out
 
 
-def select_runs(dirs: List[Path], max_runs: Optional[int], reward_config: Dict,
-                seed: int = 0, workers: int = 8) -> List[Dict]:
+def select_runs(dirs: list[Path], max_runs: int | None, reward_config: dict,
+                seed: int = 0, workers: int = 8) -> list[dict]:
     """Runs of every dataset (system label), at most ``max_runs`` per dataset:
     those with the most good (pair, coefficient) targets, of
     CANDIDATES_PER_DATASET directories read at random (``workers`` threads)."""
     import concurrent.futures
 
     from mllf.pretrain.runs import system_label
-    by_dataset: Dict[str, List[Path]] = defaultdict(list)
+    by_dataset: dict[str, list[Path]] = defaultdict(list)
     for d in dirs:
         by_dataset[system_label(d)].append(d)
     rng = random.Random(seed)
@@ -178,7 +177,7 @@ def select_runs(dirs: List[Path], max_runs: Optional[int], reward_config: Dict,
         if max_runs and len(ds) > CANDIDATES_PER_DATASET:
             ds = rng.sample(ds, CANDIDATES_PER_DATASET)
         tasks += [(d, name, reward_config) for d in ds]
-    by_name: Dict[str, List] = defaultdict(list)
+    by_name: dict[str, list] = defaultdict(list)
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
         for (_, name, _), found in zip(tasks, ex.map(_scored_runs, tasks)):
             by_name[name].extend(found)
@@ -191,7 +190,7 @@ def select_runs(dirs: List[Path], max_runs: Optional[int], reward_config: Dict,
     return chosen
 
 
-def _node_labels(run_dir: Path, n: int) -> List[Dict]:
+def _node_labels(run_dir: Path, n: int) -> list[dict]:
     """[(site, sub, fragment)] of a run's nodes in embedding order."""
     try:
         gi = json.loads((run_dir / 'graph_info.json').read_text())
@@ -206,9 +205,9 @@ def _node_labels(run_dir: Path, n: int) -> List[Dict]:
     return out if len(out) == n else [{'site': None, 'sub': None, 'fragment': None}] * n
 
 
-def collect(model_dir: Path, out_cache: Path, model: Optional[str] = None,
-            config_path: Optional[str] = None, device: Optional[str] = None,
-            max_runs: Optional[int] = 10, workers: int = 8) -> Dict:
+def collect(model_dir: Path, out_cache: Path, model: str | None = None,
+            config_path: str | None = None, device: str | None = None,
+            max_runs: int | None = 10, workers: int = 8) -> dict:
     """Records of every selected run (cached in ``out_cache`` by model file,
     manifest and ``max_runs``): {'runs': [...], 'settings': {...}}.
 

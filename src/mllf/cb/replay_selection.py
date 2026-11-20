@@ -13,8 +13,8 @@ import math
 import os
 import pickle
 import re
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
 
 from mllf.cb.hindsight import pair_key
 from mllf.file_handling.combo_sets import rtf_signature
@@ -55,8 +55,8 @@ class FragmentIndex:
     """A system's fragments by signature (site, sub per signature)."""
 
     def __init__(self, prep_dir=None):
-        self.by_sig: Dict[tuple, List[Tuple[int, int]]] = {}
-        self.by_atoms: Dict[tuple, List[Tuple[int, int]]] = {}
+        self.by_sig: dict[tuple, list[tuple[int, int]]] = {}
+        self.by_atoms: dict[tuple, list[tuple[int, int]]] = {}
         self.n_subs = 0
         for f in sorted(Path(prep_dir).glob('site*_sub*_pres.rtf')) if prep_dir else []:
             m = re.match(r'site(\d+)_sub(\d+)_', f.name)
@@ -73,7 +73,7 @@ class FragmentIndex:
         """For a system without its own prep: every distinct fragment in its
         datasets' prep dirs, numbered per site in order of first appearance."""
         idx = cls()
-        next_sub: Dict[int, int] = {}
+        next_sub: dict[int, int] = {}
         for prep in prep_dirs:
             for f in sorted(Path(prep).glob('site*_sub*_pres.rtf')):
                 m = re.match(r'site(\d+)_sub\d+_', f.name)
@@ -86,7 +86,12 @@ class FragmentIndex:
                 idx._add(sig, (site, next_sub[site]))
         return idx
 
-    def match(self, rtf, site: int) -> Optional[Tuple[int, int]]:
+    def match(self, rtf, site: int) -> tuple[int, int] | None:
+        """(site, sub) of the fragment matching ``rtf``, or None.
+
+        Tries the full RTF signature, then the atom set alone, preferring a
+        unique match on ``site``.
+        """
         sig = rtf_signature(rtf)
         for hits in (self.by_sig.get(sig), self.by_atoms.get(sig[1])):
             if not hits:
@@ -99,9 +104,9 @@ class FragmentIndex:
         return None
 
 
-def node_labels(run_dir, index: Optional[FragmentIndex],
-                _cache: Optional[Dict[str, Optional[Tuple[int, int]]]] = None
-                ) -> Optional[List[Tuple[int, int]]]:
+def node_labels(run_dir, index: FragmentIndex | None,
+                _cache: dict[str, tuple[int, int] | None] | None = None
+                ) -> list[tuple[int, int]] | None:
     """(site, sub) in the system's numbering per node of a run, in node order
     (sites in order, each site's substituents as ``active_subs_ordered``
     lists them, else by number), from ``graph_info.json`` and the fragments in the combo
@@ -109,7 +114,7 @@ def node_labels(run_dir, index: Optional[FragmentIndex],
     the run's own numbering. None if a node cannot be labelled."""
     try:
         info = json.loads((Path(run_dir) / 'graph_info.json').read_text())
-    except Exception:
+    except (OSError, ValueError):
         return None
     nodes, order = info.get('sites') or {}, info.get('active_subs_ordered') or {}
     if not order:            # older runs: blocks follow site, then substituent
@@ -153,14 +158,14 @@ def _match_fragment(index: FragmentIndex, rtf: Path, filepath: str, site: int):
 
 # Pair quality
 
-def _top_count(block: Dict) -> float:
+def _top_count(block: dict) -> float:
     counts = (block or {}).get('counts') or {}
     if not counts:
         return 0.0
     return float(counts[max(counts, key=float)])
 
 
-def _finite_ddg(sim: Dict, i: int, j: int) -> bool:
+def _finite_ddg(sim: dict, i: int, j: int) -> bool:
     d = sim.get('ddg_pairs') or {}
     v = d.get(f"{i + 2}_{j + 2}", d.get(f"{j + 2}_{i + 2}"))
     try:
@@ -169,7 +174,7 @@ def _finite_ddg(sim: Dict, i: int, j: int) -> bool:
         return False
 
 
-def pair_quality(sim: Dict, i: int, j: int, site: int, site_size: int) -> float:
+def pair_quality(sim: dict, i: int, j: int, site: int, site_size: int) -> float:
     """Flatness of nodes i, j (same site) in one run, 0-1: population
     balance min/max (0 if either is unsampled or the pair's ΔG was not
     measured) x crossings / the run length's test, capped at 1. Crossings
@@ -193,10 +198,10 @@ def pair_quality(sim: Dict, i: int, j: int, site: int, site_size: int) -> float:
     return balance * min(1.0, crossings / need)
 
 
-def run_pair_scores(system: str, run_dir, labels: List[Tuple[int, int]], sim: Dict
-                    ) -> Dict[str, Tuple[float, int, int]]:
+def run_pair_scores(system: str, run_dir, labels: list[tuple[int, int]], sim: dict
+                    ) -> dict[str, tuple[float, int, int]]:
     """{pair key: (quality, node i, node j)} for a run's sampled within-site pairs."""
-    by_site: Dict[int, List[int]] = {}
+    by_site: dict[int, list[int]] = {}
     for n, (site, _) in enumerate(labels):
         by_site.setdefault(site, []).append(n)
     out = {}
@@ -217,9 +222,9 @@ def _kth_best(scores: Sequence[float], k: int) -> float:
     return s[k - 1] if len(s) >= k else 0.0
 
 
-def greedy_cover(candidates: Dict[str, Dict[str, float]], budget: int,
-                 chosen: Optional[Sequence[str]] = None, level: int = 1,
-                 cover_quality: float = COVER_QUALITY) -> List[str]:
+def greedy_cover(candidates: dict[str, dict[str, float]], budget: int,
+                 chosen: Sequence[str] | None = None, level: int = 1,
+                 cover_quality: float = COVER_QUALITY) -> list[str]:
     """Chosen candidate ids (``chosen`` first, then new picks up to ``budget``
     in all), picked greedily by the rise in the pairs' coverage values
     min(1, s / ``cover_quality``) where s is each pair's ``level``-th best
@@ -227,7 +232,7 @@ def greedy_cover(candidates: Dict[str, Dict[str, float]], budget: int,
     the rise in s, then id (lazy greedy). Stops when no candidate adds
     coverage at that level."""
     chosen = list(chosen or [])
-    scores: Dict[str, List[float]] = {}
+    scores: dict[str, list[float]] = {}
     for c in chosen:
         for p, q in candidates[c].items():
             scores.setdefault(p, []).append(q)
@@ -264,9 +269,9 @@ def greedy_cover(candidates: Dict[str, Dict[str, float]], budget: int,
     return chosen
 
 
-def owners(candidates: Dict[str, Dict[str, float]], chosen: Sequence[str]) -> Dict[str, str]:
+def owners(candidates: dict[str, dict[str, float]], chosen: Sequence[str]) -> dict[str, str]:
     """pair -> the chosen candidate with its best score (ties: first chosen)."""
-    out: Dict[str, Tuple[float, str]] = {}
+    out: dict[str, tuple[float, str]] = {}
     for c in chosen:
         for p, q in candidates[c].items():
             if p not in out or q > out[p][0]:
@@ -274,17 +279,17 @@ def owners(candidates: Dict[str, Dict[str, float]], chosen: Sequence[str]) -> Di
     return {p: c for p, (_, c) in out.items()}
 
 
-def system_budgets(n_subs: Dict[str, int], total: int, min_per_system: int = 3) -> Dict[str, int]:
+def system_budgets(n_subs: dict[str, int], total: int, min_per_system: int = 3) -> dict[str, int]:
     """Each system's share of ``total``, proportional to its substituents."""
     s = sum(n_subs.values())
     return {k: max(int(min_per_system), int(round(total * v / s)) if s else 0)
             for k, v in n_subs.items()}
 
 
-def uncovered(candidates: Dict[str, Dict[str, float]], chosen: Sequence[str],
+def uncovered(candidates: dict[str, dict[str, float]], chosen: Sequence[str],
               cover_quality: float = COVER_QUALITY) -> int:
     """Sampled pairs whose best chosen score is below ``cover_quality``."""
-    best: Dict[str, float] = {}
+    best: dict[str, float] = {}
     for c in chosen:
         for p, q in candidates[c].items():
             best[p] = max(best.get(p, 0.0), q)
@@ -292,9 +297,9 @@ def uncovered(candidates: Dict[str, Dict[str, float]], chosen: Sequence[str],
     return sum(1 for p in pairs if best.get(p, 0.0) < cover_quality)
 
 
-def select_runs(cand: Dict[str, Dict[str, Dict[str, float]]], budgets: Dict[str, int],
+def select_runs(cand: dict[str, dict[str, dict[str, float]]], budgets: dict[str, int],
                 total: int, min_graphs: int = 3, rounds: int = 5
-                ) -> Tuple[Dict[str, List[str]], Dict[str, List[str]]]:
+                ) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
     """Per system ({system: {run: {pair: score}}}): (coverage picks, extra
     picks for the minimum).
 
@@ -324,7 +329,7 @@ def select_runs(cand: Dict[str, Dict[str, Dict[str, float]]], budgets: Dict[str,
             grew |= len(chosen[s]) > before
         if not grew:
             break
-    extra: Dict[str, List[str]] = {}
+    extra: dict[str, list[str]] = {}
     for s in cand:
         if len(chosen[s]) >= min_graphs:
             continue
@@ -349,7 +354,7 @@ def manifest_resolver(manifest):
     each entry is then normalized as text: checking and resolving each of
     tens of thousands of entries on a network filesystem takes minutes."""
     bases = [Path.cwd()] + list(Path(manifest).resolve().parents)
-    base_of: Dict[tuple, Optional[Path]] = {}
+    base_of: dict[tuple, Path | None] = {}
 
     def resolve(d):
         p = Path(d)
@@ -368,7 +373,7 @@ def manifest_resolver(manifest):
 SCAN_VERSION = 1    # bump when the scan's scores or labels change
 
 
-def _index_key(index: Optional[FragmentIndex]) -> str:
+def _index_key(index: FragmentIndex | None) -> str:
     if index is None:
         return ''
     return hashlib.sha1(repr(sorted(index.by_sig.items())).encode()).hexdigest()
@@ -406,7 +411,7 @@ def _scan_dir(args):
             if tag and not include_tagged:
                 continue
             sim = json.loads((run / 'simulation_results.json').read_text())
-        except Exception:
+        except (OSError, ValueError):
             continue
         labels = node_labels(run, index, cache)
         if not labels:
@@ -420,16 +425,16 @@ def _scan_dir(args):
     return out, pending, mtime
 
 
-def _load_scan_cache(path) -> Dict:
+def _load_scan_cache(path) -> dict:
     try:
         with open(path, 'rb') as f:
             data = pickle.load(f)
         return data if isinstance(data, dict) else {}
-    except Exception:
+    except (OSError, EOFError, pickle.UnpicklingError):
         return {}
 
 
-def _save_scan_cache(path, data: Dict):
+def _save_scan_cache(path, data: dict):
     """Written to a temporary file and renamed, so concurrent builds never
     read a partial cache."""
     path = Path(path)
@@ -445,8 +450,8 @@ def _save_scan_cache(path, data: Dict):
 
 def plan_replay(manifest, systems_root, total: int, min_per_system: int = 3,
                 include_tagged: bool = True, workers: int = 32, verbose: bool = True,
-                allowed_dirs: Optional[set] = None,
-                scan_cache=None) -> Tuple[List[Dict], List[Dict]]:
+                allowed_dirs: set | None = None,
+                scan_cache=None) -> tuple[list[dict], list[dict]]:
     """(plan, report). plan: one dict per chosen run {'system', 'run_dir',
     'source', 'role' ('cover' or 'second'), 'owned': [(i, j) node pairs that
     keep weight]}; report: one dict per weighted (run, pair) {'system',
@@ -471,7 +476,7 @@ def plan_replay(manifest, systems_root, total: int, min_per_system: int = 3,
     known = sorted({p.name for p in Path(systems_root).iterdir() if (p / 'prep').is_dir()}
                    | {d for d in datasets if not re.search(r'_group[A-Za-z0-9]+$', d)
                       and not re.search(r'_combos(_v\d+)?$', d)})
-    by_system: Dict[str, List[Path]] = {}
+    by_system: dict[str, list[Path]] = {}
     for d in dirs:
         p = resolve(d)
         if p is not None and (allowed_dirs is None or str(p) in allowed_dirs):
@@ -480,7 +485,7 @@ def plan_replay(manifest, systems_root, total: int, min_per_system: int = 3,
     for sysn, paths in list(by_system.items()):
         by_system[sysn] = sorted(set(paths))
 
-    indexes: Dict[str, Optional[FragmentIndex]] = {}
+    indexes: dict[str, FragmentIndex | None] = {}
     for sysn, paths in by_system.items():
         prep = Path(systems_root) / sysn / 'prep'
         if prep.is_dir():
@@ -502,11 +507,11 @@ def plan_replay(manifest, systems_root, total: int, min_per_system: int = 3,
             prev = cached.get(str(p))
             prev = prev[1] if prev is not None and prev[0] == keys[sysn] else None
             tasks.append((sysn, p, indexes[sysn], include_tagged, prev))
-    cand: Dict[str, Dict[str, Dict[str, float]]] = {}
-    nodes_of: Dict[str, Dict[str, Tuple[int, int]]] = {}
-    source_of: Dict[str, str] = {}
-    labels_seen: Dict[str, set] = {}
-    scanned: Dict[str, tuple] = {}
+    cand: dict[str, dict[str, dict[str, float]]] = {}
+    nodes_of: dict[str, dict[str, tuple[int, int]]] = {}
+    source_of: dict[str, str] = {}
+    labels_seen: dict[str, set] = {}
+    scanned: dict[str, tuple] = {}
     reused = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
         for (sysn, p, _, _, prev), result in zip(tasks, ex.map(_scan_dir, tasks)):
@@ -531,11 +536,11 @@ def plan_replay(manifest, systems_root, total: int, min_per_system: int = 3,
     plan, report = [], []
     for sysn in sorted(cand):
         own = owners(cand[sysn], chosen[sysn])
-        n_cand: Dict[str, int] = {}
+        n_cand: dict[str, int] = {}
         for scores in cand[sysn].values():
             for p in scores:
                 n_cand[p] = n_cand.get(p, 0) + 1
-        weighted: Dict[str, List[Tuple[str, str]]] = {}     # run -> [(pair, role)]
+        weighted: dict[str, list[tuple[str, str]]] = {}     # run -> [(pair, role)]
         for p, c in own.items():
             weighted.setdefault(c, []).append((p, 'cover'))
         for c in extra.get(sysn, []):

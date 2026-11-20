@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Dict, List
 
 
 ATOM_RE = re.compile(r'^\s*ATOM\s+(\S+)\s+(\S+)\s+(-?\d+\.?\d*)')
@@ -25,7 +24,7 @@ BOND_RE = re.compile(r'^\s*BOND\s+(.*)')
 FNAME_RE = re.compile(r'site(\d+)_sub(\d+)', re.IGNORECASE)
 
 
-def parse_rtf_file(path: str) -> Dict[str, object]:
+def parse_rtf_file(path: str) -> dict[str, object]:
     """Parse a single RTF/PRES fragment file and return extracted info.
 
     Returns a dict:
@@ -40,11 +39,11 @@ def parse_rtf_file(path: str) -> Dict[str, object]:
     Note: Lone pairs (atom types starting with 'LP') are filtered out as they are
     virtual sites that don't correspond to real atoms in PDB files.
     """
-    atom_names: List[str] = []
-    atom_types: List[str] = []
-    charges: List[float] = []
+    atom_names: list[str] = []
+    atom_types: list[str] = []
+    charges: list[float] = []
     total_charge = 0.0
-    bonds: List[tuple] = []
+    bonds: list[tuple] = []
 
     # try to extract site/sub from filename
     basename = os.path.basename(path)
@@ -52,7 +51,7 @@ def parse_rtf_file(path: str) -> Dict[str, object]:
     site = int(m.group(1)) if m else None
     sub = int(m.group(2)) if m else None
 
-    with open(path, 'r') as fh:
+    with open(path) as fh:
         lines = fh.readlines()
 
     # --- ATOM pass ---
@@ -120,13 +119,13 @@ def parse_rtf_file(path: str) -> Dict[str, object]:
     }
 
 
-def parse_rtf_dir(directory: str) -> Dict[str, Dict[str, object]]:
+def parse_rtf_dir(directory: str) -> dict[str, dict[str, object]]:
     """Parse all .rtf/.rft files in a directory and return a mapping keyed by site_sub.
 
     The key used is `site{site}_sub{sub}` when site/sub are found in the filename.
     Files without matching names are keyed by the filename.
     """
-    results: Dict[str, Dict[str, object]] = {}
+    results: dict[str, dict[str, object]] = {}
     for entry in sorted(os.listdir(directory)):
         if not entry.lower().endswith('.rtf') and not entry.lower().endswith('.rft'):
             continue

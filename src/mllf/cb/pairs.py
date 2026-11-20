@@ -1,8 +1,7 @@
 """Directed within-site substituent pairs: the edges every policy predicts on."""
-from typing import List, Tuple
 
 
-def build_directed_pairs(nsubs_per_site: List[int]) -> List[Tuple[int, int]]:
+def build_directed_pairs(nsubs_per_site: list[int]) -> list[tuple[int, int]]:
     """Build list of directed pairs for all substituents within each site.
 
     Generates BOTH directions (i->j and j->i) within each site to allow

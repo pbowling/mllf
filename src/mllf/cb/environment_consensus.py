@@ -2,7 +2,6 @@
 
 import logging
 from pathlib import Path
-from typing import List, Optional
 
 from mllf.cb.unimol_representation import build_environment_consensus
 
@@ -12,13 +11,13 @@ log = logging.getLogger(__name__)
 
 def build_site_consensus(
     site_name: str,
-    sub_pdbs: List[str],
+    sub_pdbs: list[str],
     core_pdb: str,
     prep_dir: Path,
     env_cutoff: float = 8.0,
-    custom_search_paths: Optional[List[str]] = None,
-    system_name: Optional[str] = None,
-) -> Optional[set]:
+    custom_search_paths: list[str] | None = None,
+    system_name: str | None = None,
+) -> set | None:
     """Select nearby environment atoms using the shared core structure.
 
     The selection is based on ``core_pdb`` so every substituent at the site

@@ -47,6 +47,7 @@ class StdoutHandler(logging.StreamHandler):
 
     @property
     def stream(self):
+        """The current ``sys.stdout``."""
         return sys.stdout
 
     @stream.setter
@@ -94,6 +95,18 @@ def setup_logging(verbosity: int = 0) -> None:
         return
     h.setLevel(logging.WARNING if verbosity < 0 else logging.INFO)
     h.setFormatter(logging.Formatter(PLAIN))
+
+
+def console_shows(level: int) -> bool:
+    """Whether a message at ``level`` reaches the console.
+
+    With ``setup_logging``, the console handler's level decides (the logger
+    itself is at DEBUG for the log file); otherwise the logger's own level.
+    """
+    for h in _logger().handlers:
+        if isinstance(h, StdoutHandler):
+            return level >= h.level
+    return _logger().isEnabledFor(level)
 
 
 @contextlib.contextmanager

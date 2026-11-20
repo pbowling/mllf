@@ -18,6 +18,7 @@ EPILOG = ('Examples:\n'
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the ``mllf analyze`` arguments to ``parser``."""
     sub = parser.add_subparsers(dest='target', metavar='TARGET', required=True)
 
     p = sub.add_parser('online', help='an online-training run',
@@ -89,6 +90,7 @@ def _common(p: argparse.ArgumentParser) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
+    """Run ``mllf analyze`` with the parsed ``args``."""
     from mllf.analysis.common import require_plotting
     from mllf.cli.common import UsageError
     from mllf.log import log_to_file

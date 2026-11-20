@@ -93,18 +93,18 @@ def compute_msld_reward_improved(
             break
 
     if output_file is None:
-        warnings.warn(f"No output file found in {combo_dir}")
+        warnings.warn(f"No output file found in {combo_dir}", stacklevel=2)
         return -50.0  # Capped penalty for failed simulation
 
     try:
-        with open(output_file, 'r') as f:
+        with open(output_file) as f:
             output_text = f.read()
     except Exception as e:
-        warnings.warn(f"Could not read {output_file}: {e}")
+        warnings.warn(f"Could not read {output_file}: {e}", stacklevel=2)
         return -50.0
 
     if not terminated_normally(output_text):
-        warnings.warn(f"Simulation did not terminate normally in {combo_dir}")
+        warnings.warn(f"Simulation did not terminate normally in {combo_dir}", stacklevel=2)
         return -50.0
 
     # Parse outputs
@@ -112,12 +112,12 @@ def compute_msld_reward_improved(
     transitions_data, _ = parse_transitions_and_rates(output_text)
 
     if not population_data or not transitions_data:
-        warnings.warn(f"No population or transition data in {output_file}")
+        warnings.warn(f"No population or transition data in {output_file}", stacklevel=2)
         return -50.0
 
     # Extract populations (per block/substituent) - use only HIGHEST lambda value
     populations = []
-    for block_id, block_info in population_data.items():
+    for _block_id, block_info in population_data.items():
         counts_dict = block_info.get('counts', {})
         if counts_dict:
             # Use only the highest lambda value
@@ -152,7 +152,7 @@ def compute_msld_reward_improved(
     min_transitions_across_sites = float('inf')
 
     # First pass: find minimum transitions and count sites below threshold
-    for site_id, trans_count in site_transitions.items():
+    for _site_id, trans_count in site_transitions.items():
         min_transitions_across_sites = min(min_transitions_across_sites, trans_count)
         if trans_count < min_transitions_per_site:
             sites_below_threshold += 1
@@ -183,11 +183,11 @@ def compute_msld_reward_improved(
         if not suppress_warnings:
             warnings.warn(f"{sites_below_threshold} sites below threshold: -{base_penalty:.1f} "
                           f"(base) + -{multisite_penalty:.1f} (multisite) = "
-                          f"-{total_transition_penalty:.1f}")
+                          f"-{total_transition_penalty:.1f}", stacklevel=2)
     elif sites_below_threshold == 1:
         penalties -= base_penalty
         if not suppress_warnings:
-            warnings.warn(f"1 site below threshold: -{base_penalty:.1f}")
+            warnings.warn(f"1 site below threshold: -{base_penalty:.1f}", stacklevel=2)
 
     # Check 2: Minimum coverage (fraction of substituents visited)
     pop_array = np.array(populations)
@@ -203,7 +203,7 @@ def compute_msld_reward_improved(
     graph_info_path = combo_path / 'graph_info.json'
     if graph_info_path.exists():
         try:
-            with open(graph_info_path, 'r') as f:
+            with open(graph_info_path) as f:
                 graph_info = json.load(f)
             if 'sites' in graph_info:
                 site_counts = defaultdict(int)
@@ -211,7 +211,7 @@ def compute_msld_reward_improved(
                     site_num = int(site_key.split('_')[0].replace('site', ''))
                     site_counts[site_num] += 1
                 nsubs_per_site = [site_counts[i] for i in sorted(site_counts.keys())]
-        except Exception:
+        except (OSError, ValueError):
             pass
 
     # Fallback: uniform distribution (asymmetric-safe)
@@ -236,7 +236,8 @@ def compute_msld_reward_improved(
             if concentration_ratio > concentration_penalty_threshold:
                 penalties -= gamma * 2.0 * (concentration_ratio - concentration_penalty_threshold)
                 if not suppress_warnings:
-                    warnings.warn(f"Site {site_idx} has {concentration_ratio:.2%} concentration")
+                    warnings.warn(f"Site {site_idx} has {concentration_ratio:.2%} concentration",
+                                  stacklevel=2)
 
         pop_idx += nsubs
 
@@ -299,7 +300,7 @@ def compute_msld_reward_improved(
     if penalties < -max_penalty:
         penalties = -max_penalty
         if not suppress_warnings:
-            warnings.warn(f"Penalties clamped to -{max_penalty}")
+            warnings.warn(f"Penalties clamped to -{max_penalty}", stacklevel=2)
 
     # ========== FINAL REWARD ==========
 

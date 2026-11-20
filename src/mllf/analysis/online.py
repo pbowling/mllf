@@ -20,8 +20,8 @@ Figures (``<out>/figures``):
 figure as CSV.
 """
 import logging
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Dict, Optional, Sequence, Tuple
 
 from mllf.analysis.common import Output, table_text
 
@@ -32,12 +32,12 @@ FIGURES = ('success_over_epochs', 'outcomes_by_epoch', 'outcomes_by_system', 'st
            'convergence_systems', 'convergence_groups', 'free_energy')
 
 
-def analyze_online(config: Dict, out_dir, run_dir=None, pretraining_root=None,
-                   only: Optional[Sequence[str]] = None, validation: bool = True,
+def analyze_online(config: dict, out_dir, run_dir=None, pretraining_root=None,
+                   only: Sequence[str] | None = None, validation: bool = True,
                    workers: int = 8, rescan: bool = False,
-                   free_energy: Optional[Sequence[str]] = None, fmt: str = 'png',
+                   free_energy: Sequence[str] | None = None, fmt: str = 'png',
                    grayscale: bool = False, group_test: str = 'stage',
-                   balance_test: Tuple[float, int] = (0.5, 10)) -> Path:
+                   balance_test: tuple[float, int] = (0.5, 10)) -> Path:
     """Write the figures, tables and report of an online run; returns the
     report's path. ``free_energy``: None skips the free-energy profiles, an
     empty list draws them for every system, a list of names for those.
@@ -103,7 +103,7 @@ def analyze_online(config: Dict, out_dir, run_dir=None, pretraining_root=None,
     return path
 
 
-def analyze_after_training(config: Dict, run_dir) -> Optional[Path]:
+def analyze_after_training(config: dict, run_dir) -> Path | None:
     """The ``analysis:`` config key: analyze the run when training finishes.
     ``analysis: true`` writes to ``<run dir>/analysis`` and compares with ALF
     under the config's ``alf_root``; a mapping may set ``out``,

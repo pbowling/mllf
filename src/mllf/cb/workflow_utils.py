@@ -9,8 +9,8 @@ import json
 import logging
 import math
 import re
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
 
 import torch
 
@@ -35,7 +35,7 @@ _STEPS_RE = {'equil': re.compile(r"^(esteps\s*=\s*)(\d+)", re.M),
 _TIMESTEP_RE = re.compile(r"^timestep\s*=\s*([\d.eE+-]+)", re.M)
 
 
-def template_steps(input_dir) -> Optional[Dict[str, float]]:
+def template_steps(input_dir) -> dict[str, float] | None:
     """{'equil', 'prod' (MD steps), 'timestep' (ps)} from a system's own
     msld_flat.py (its ``esteps`` / ``nsteps`` lines), i.e. the full run
     length; None if they cannot be read."""
@@ -69,7 +69,7 @@ def set_msld_steps(combo_path: Path, equil: int, prod: int) -> bool:
 
 
 def fix_msld_flat_for_single_site(combo_path: Path,
-                                  site_atoms: Dict[int, str] = None) -> bool:
+                                  site_atoms: dict[int, str] = None) -> bool:
     """Modify msld_flat.py to delete only atoms that overlap with present sites.
 
     For multi-site λ-dynamics simulations, certain atoms in the base structure
@@ -111,7 +111,7 @@ def fix_msld_flat_for_single_site(combo_path: Path,
     if not mapping_file.exists():
         return False
 
-    with open(mapping_file, 'r') as f:
+    with open(mapping_file) as f:
         mapping = json.load(f)
 
     # Extract unique original site numbers from entries that have site info
@@ -165,14 +165,14 @@ def check_simulation_success(output_file: Path) -> bool:
     """
 
     try:
-        with open(output_file, 'r') as f:
+        with open(output_file) as f:
             output_text = f.read()
         return terminated_normally(output_text)
-    except Exception:
+    except OSError:
         return False
 
 
-def parse_simulation_metrics(output_file: Path) -> Dict[str, List]:
+def parse_simulation_metrics(output_file: Path) -> dict[str, list]:
     """Parse raw populations, transitions, and per-pair DDG data from simulation output.
 
     This is a convenience wrapper that extracts aggregate metrics
@@ -218,7 +218,7 @@ def parse_simulation_metrics(output_file: Path) -> Dict[str, List]:
                    'endpoint_pairs': {}, 'site_holdoff': [], 'endpoint_nodes': None}
 
     try:
-        with open(output_file, 'r') as f:
+        with open(output_file) as f:
             output_text = f.read()
 
         population_data = parse_single_population(output_text)
@@ -235,20 +235,20 @@ def parse_simulation_metrics(output_file: Path) -> Dict[str, List]:
                                ('endpoint_pairs', 'endpoints')):
                 raw_metrics[field] = {f"{lo}_{hi}": vals[key]
                                       for (lo, hi), vals in profile.items()}
-        except Exception:
-            pass
+        except Exception as err:
+            log.debug(f"Pair profile not parsed from {output_file}: {err}")
         try:
             raw_metrics['site_holdoff'] = parse_site_holdoff(
                 output_text, pairs=list(ddg_data.keys()))
-        except Exception:
-            pass
+        except Exception as err:
+            log.debug(f"Site hold-off not parsed from {output_file}: {err}")
         try:
             raw_metrics['endpoint_nodes'] = parse_endpoint_nodes(output_text)
-        except Exception:
-            pass
+        except Exception as err:
+            log.debug(f"Endpoint nodes not parsed from {output_file}: {err}")
 
         # Extract populations per block - use only HIGHEST lambda value (0.990)
-        for block_id, block_info in population_data.items():
+        for _block_id, block_info in population_data.items():
             counts_dict = block_info.get('counts', {})
             if counts_dict:
                 # Use only the highest lambda value
@@ -259,7 +259,7 @@ def parse_simulation_metrics(output_file: Path) -> Dict[str, List]:
             raw_metrics['population_sites'].append(block_info.get('site'))
 
         # Extract transitions per site - use only HIGHEST lambda value (0.990)
-        for site_id, trans_dict in transitions_data.items():
+        for _site_id, trans_dict in transitions_data.items():
             if trans_dict:
                 # Use only the highest lambda value
                 max_lambda = max(trans_dict.keys(), key=lambda x: float(x))
@@ -271,13 +271,13 @@ def parse_simulation_metrics(output_file: Path) -> Dict[str, List]:
         raw_metrics['ddg_pairs'] = {
             f"{lo}_{hi}": val for (lo, hi), val in ddg_data.items()
         }
-    except Exception:
-        pass
+    except Exception as err:
+        log.warning(f"Could not parse {output_file}: {err}")
 
     return raw_metrics
 
 
-def format_coverage_line(raw_metrics: Dict) -> str:
+def format_coverage_line(raw_metrics: dict) -> str:
     """One-line run summary: substituents visited (per site) and transitions per site.
 
     Single site: ``Coverage: 2/2 (100.0%), Transitions: [2]``.
@@ -290,7 +290,7 @@ def format_coverage_line(raw_metrics: Dict) -> str:
     trans = raw_metrics.get('transitions', [])
     if len(sites) != len(pops) or any(s is None for s in sites):
         sites = [0] * len(pops)
-    per_site: Dict = {}
+    per_site: dict = {}
     for pop, site in zip(pops, sites):
         visited, total = per_site.get(site, (0, 0))
         per_site[site] = (visited + (pop > 0), total + 1)
@@ -301,7 +301,7 @@ def format_coverage_line(raw_metrics: Dict) -> str:
     return f"Coverage: {cov} ({pct:.1%}), Transitions: {list(trans)}"
 
 
-def format_crossing_line(raw_metrics: Dict) -> str:
+def format_crossing_line(raw_metrics: dict) -> str:
     """Second summary line: same-site pairs never crossed, and per-site dominance.
 
     ``Uncrossed pairs: 3/10, Dominant: [0.92, 0.61]``. A pair is uncrossed when
@@ -419,12 +419,12 @@ def compute_pair_reward(
     total_transitions: int = 0,
     t_baseline: float = 50.0,
     block_offset: int = 2,
-    fraction_physical: Optional[float] = None,
-    barrier_pairs: Optional[dict] = None,
+    fraction_physical: float | None = None,
+    barrier_pairs: dict | None = None,
     barrier_target: float = BARRIER_TARGET,
     barrier_width: float = BARRIER_WIDTH,
-    skew_pairs: Optional[dict] = None,
-    end_pairs: Optional[dict] = None,
+    skew_pairs: dict | None = None,
+    end_pairs: dict | None = None,
     skew_width: float = SKEW_WIDTH,
     end_width: float = END_WIDTH,
 ) -> torch.Tensor:
@@ -608,7 +608,7 @@ def compute_pair_success_stats(
     min_transitions: int = 3,
     balance_threshold: float = 0.1,
     block_offset: int = 2,
-) -> Dict[str, int]:
+) -> dict[str, int]:
     """Per-pair (per-edge, undirected) success breakdown for reporting.
 
     Purely diagnostic; not used anywhere in reward/gradient computation.
@@ -673,7 +673,7 @@ def compute_pair_success_stats(
     return counts
 
 
-def load_bandit_state(path: Path) -> Dict[str, Dict]:
+def load_bandit_state(path: Path) -> dict[str, dict]:
     """Load the per-combo Bayesian-head bookkeeping state (retries/deferrals).
 
     The state tracks, per combo, how many times it has failed for
@@ -693,13 +693,14 @@ def load_bandit_state(path: Path) -> Dict[str, Dict]:
     if not path.exists():
         return {}
     try:
-        with open(path, 'r') as f:
+        with open(path) as f:
             return json.load(f)
-    except Exception:
+    except (OSError, ValueError) as err:
+        log.warning(f"Bandit state {path} unreadable, starting empty: {err}")
         return {}
 
 
-def save_bandit_state(path: Path, state: Dict[str, Dict]) -> None:
+def save_bandit_state(path: Path, state: dict[str, dict]) -> None:
     """Persist the per-combo Bayesian-head bookkeeping state to JSON."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -707,7 +708,7 @@ def save_bandit_state(path: Path, state: Dict[str, Dict]) -> None:
         json.dump(state, f, indent=2)
 
 
-def record_combo_failure(state: Dict[str, Dict], combo_key: str, cap: int = 3) -> None:
+def record_combo_failure(state: dict[str, dict], combo_key: str, cap: int = 3) -> None:
     """Record one infrastructure/software failure for a combo, deferring it past ``cap``.
 
     Mutates *state* in place. Once a combo has failed ``cap`` or more times it
@@ -757,21 +758,21 @@ def action_std_score(policy, data, device: str) -> float:
 
 
 def select_combos_by_uncertainty(
-    candidates: List[str],
+    candidates: list[str],
     policy,
-    combo_system_map: Dict[str, Dict],
-    config: Dict,
+    combo_system_map: dict[str, dict],
+    config: dict,
     n_select: int,
-    bandit_state: Dict[str, Dict],
+    bandit_state: dict[str, dict],
     device: str,
     build_graph_fn,
     ensure_dir_fn=None,
     min_per_system: int = 0,
-    score_fn: Optional[Callable] = None,
-    attention_fn: Optional[Callable] = None,
+    score_fn: Callable | None = None,
+    attention_fn: Callable | None = None,
     attention_weight: float = 0.0,
-    system_quota: Optional[Dict[str, int]] = None,
-) -> List[str]:
+    system_quota: dict[str, int] | None = None,
+) -> list[str]:
     """Rank candidate combos by a per-combo score and return the top ``n_select``.
 
     Implements "uncertainty-driven selection": train next on the combos the
@@ -848,7 +849,7 @@ def select_combos_by_uncertainty(
     eligible = [c for c in candidates if not bandit_state.get(c, {}).get('deferred', False)]
     deferred = [c for c in candidates if bandit_state.get(c, {}).get('deferred', False)]
 
-    scored: List[tuple] = []
+    scored: list[tuple] = []
     n_skipped = 0
     with torch.no_grad():
         for combo_dir in eligible:
@@ -864,7 +865,8 @@ def select_combos_by_uncertainty(
                 score = score_fn(policy, data, device)
                 attention = (attention_fn(str(combo_path), data)
                              if attention_fn is not None and attention_weight > 0 else 0.0)
-            except Exception:
+            except Exception as err:
+                log.debug(f"Skipped scoring {combo_dir}: {err}")
                 n_skipped += 1
                 continue
             scored.append((score, str(combo_path), attention))
@@ -882,11 +884,11 @@ def select_combos_by_uncertainty(
     scored.sort(key=lambda t: t[0], reverse=True)
 
     if min_per_system > 0 or system_quota:
-        by_system: Dict[str, List[str]] = {}
+        by_system: dict[str, list[str]] = {}
         for _, combo_dir in scored:
             sys_name = combo_system_map.get(combo_dir, {}).get('name', 'unknown')
             by_system.setdefault(sys_name, []).append(combo_dir)
-        selected: List[str] = []
+        selected: list[str] = []
         selected_set = set()
         for sys_name, combo_list in by_system.items():
             n_first = max(min_per_system, int((system_quota or {}).get(sys_name, 0)))

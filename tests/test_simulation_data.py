@@ -17,7 +17,7 @@ def load_example():
     repo_root = test_file.parent.parent
     p = repo_root / "tests" / "samples" / "14benz_solv_5.5" / "output.txt"
 
-    with open(p, "r", encoding="utf-8", errors="ignore") as fh:
+    with open(p, encoding="utf-8", errors="ignore") as fh:
         return fh.read()
 
 

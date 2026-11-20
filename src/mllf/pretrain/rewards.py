@@ -3,7 +3,6 @@ import json
 import logging
 import math
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
@@ -75,11 +74,12 @@ REWARD_KWARGS = {
 }
 
 
-def reward_kwargs(reward_config: Optional[Dict]) -> Dict:
+def reward_kwargs(reward_config: dict | None) -> dict:
+    """The keys of ``reward_config`` that the reward functions take."""
     return {k: v for k, v in (reward_config or {}).items() if k in REWARD_KWARGS}
 
 
-def run_length(sim_results: Dict, full_length_ns: float = FULL_LENGTH_NS) -> Tuple[float, bool]:
+def run_length(sim_results: dict, full_length_ns: float = FULL_LENGTH_NS) -> tuple[float, bool]:
     """(length / full length, short) of one run from its 'simulated_ns'.
 
     Short means under half the full length, online's test for an exploratory
@@ -96,9 +96,9 @@ def run_length(sim_results: Dict, full_length_ns: float = FULL_LENGTH_NS) -> Tup
 
 
 def compute_reward_from_sim_results(
-    sim_results: Dict,
+    sim_results: dict,
     num_sites: int,
-    nsubs_per_site: List[int],
+    nsubs_per_site: list[int],
     w_P: float = 0.5,
     w_T: float = 0.75,
     w_U: float = 0.3,
@@ -249,7 +249,7 @@ def compute_reward_from_sim_results(
 
     # 3. Concentration penalty (per-site check)
     pop_idx = 0
-    for site_idx, nsubs in enumerate(nsubs_per_site):
+    for _site_idx, nsubs in enumerate(nsubs_per_site):
         site_pops = pop_array[pop_idx:pop_idx + nsubs]
         site_total = site_pops.sum()
 
@@ -383,10 +383,10 @@ def _extract_total_transitions(transitions) -> int:
 
 
 def run_pair_reward(
-    run: Dict,
+    run: dict,
     edge_index: torch.Tensor,
-    reward_config: Dict,
-) -> Optional[torch.Tensor]:
+    reward_config: dict,
+) -> torch.Tensor | None:
     """Compute the per-edge, per-dimension reward tensor for one pretraining run.
 
     Uses the SAME ``compute_pair_reward()`` that online REINFORCE training
@@ -442,11 +442,12 @@ def run_pair_reward(
             skew_width=reward_config.get("skew_width", SKEW_WIDTH),
             end_width=reward_config.get("end_width", END_WIDTH),
         )
-    except Exception:
+    except Exception as err:
+        log.debug(f"No pair reward for {run.get('run_dir')}: {err}")
         return None
 
 
-def _nsubs_from_edges(edge_index: torch.Tensor) -> List[int]:
+def _nsubs_from_edges(edge_index: torch.Tensor) -> list[int]:
     """Substituents per site, in node order, from a graph's within-site edges."""
     sites = site_nodes(edge_index)
     seen, out = set(), []
@@ -457,7 +458,7 @@ def _nsubs_from_edges(edge_index: torch.Tensor) -> List[int]:
     return out
 
 
-def run_endpoint_nodes(sim_results: Dict, ns: float) -> Optional[Dict]:
+def run_endpoint_nodes(sim_results: dict, ns: float) -> dict | None:
     """The run's ``endpoint_nodes`` (read_output.parse_endpoint_nodes) rebuilt
     from simulation_results.json: each block's frames at lambda >= 0.99 is
     CHARMM's population count at 0.99, out of ns x FRAMES_PER_NS frames (the
@@ -473,8 +474,8 @@ def run_endpoint_nodes(sim_results: Dict, ns: float) -> Optional[Dict]:
     return {"frames": ns * FRAMES_PER_NS, "core": core}
 
 
-def substituents_end_state(run: Dict, nsubs_per_site: List[int],
-                           reward_config: Dict) -> Optional[List[bool]]:
+def substituents_end_state(run: dict, nsubs_per_site: list[int],
+                           reward_config: dict) -> list[bool] | None:
     """Per substituent (node order): did it pass online training's end-state
     test (``system_stages.endpoint_nodes_sampled``, the per-substituent part of
     ``production_balanced``) in this run? None without the counts it needs."""
@@ -494,7 +495,7 @@ def substituents_end_state(run: Dict, nsubs_per_site: List[int],
          "min_entries": reward_config.get("min_end_entries", END_STATE_MIN_ENTRIES)})
 
 
-def run_end_state(run: Dict, reward_config: Dict) -> Optional[bool]:
+def run_end_state(run: dict, reward_config: dict) -> bool | None:
     """Did every substituent of the run pass the end-state test (online
     training's group test)? None without the counts or ``nsubs_per_site``."""
     nsubs = (run.get("metadata") or {}).get("nsubs_per_site")
@@ -502,8 +503,8 @@ def run_end_state(run: Dict, reward_config: Dict) -> Optional[bool]:
     return None if ok is None else all(ok)
 
 
-def _end_state_success(run: Dict, edge_index: torch.Tensor,
-                       reward_config: Dict) -> Optional[torch.Tensor]:
+def _end_state_success(run: dict, edge_index: torch.Tensor,
+                       reward_config: dict) -> torch.Tensor | None:
     """Per edge: both substituents passed online training's end-state test
     (``substituents_end_state``)."""
     ei = edge_index.detach().cpu()
@@ -517,8 +518,8 @@ def _end_state_success(run: Dict, edge_index: torch.Tensor,
     ], dtype=torch.bool)
 
 
-def run_pair_success(run: Dict, edge_index: torch.Tensor,
-                     reward_config: Dict) -> Optional[torch.Tensor]:
+def run_pair_success(run: dict, edge_index: torch.Tensor,
+                     reward_config: dict) -> torch.Tensor | None:
     """Per edge: did the run pass online training's success test?
 
     ``success_test`` in the reward config picks the test:
@@ -571,10 +572,10 @@ def run_pair_success(run: Dict, edge_index: torch.Tensor,
 
 
 def pair_advantages(
-    pair_rewards: List[Optional[torch.Tensor]],
-    pair_success: Optional[List[Optional[torch.Tensor]]] = None,
-    success_floor: Optional[float] = None,
-) -> Tuple[List[Optional[torch.Tensor]], torch.Tensor, torch.Tensor]:
+    pair_rewards: list[torch.Tensor | None],
+    pair_success: list[torch.Tensor | None] | None = None,
+    success_floor: float | None = None,
+) -> tuple[list[torch.Tensor | None], torch.Tensor, torch.Tensor]:
     """Per-pair AWR advantages for every run.
 
     * Rewards are normalised per bias type by the mean / std over all runs.
@@ -594,7 +595,7 @@ def pair_advantages(
     stacked = torch.cat(valid)
     mean, std = stacked.mean(dim=0), stacked.std(dim=0).clamp(min=1e-6)
 
-    out: List[Optional[torch.Tensor]] = []
+    out: list[torch.Tensor | None] = []
     for idx, r in enumerate(pair_rewards):
         if r is None:
             out.append(None)
@@ -609,8 +610,8 @@ def pair_advantages(
     return out, mean, std
 
 
-def build_pair_advantages(runs: List[Dict], graph_cache: List,
-                          reward_config: Dict) -> Optional[List]:
+def build_pair_advantages(runs: list[dict], graph_cache: list,
+                          reward_config: dict) -> list | None:
     """Per-edge, per-bias-type advantages for each run (``pretrain_epoch``'s
     per-pair AWR), from the online pair reward; with the success gate (on by
     default) edges that failed online training's success test
@@ -635,7 +636,8 @@ def build_pair_advantages(runs: List[Dict], graph_cache: List,
                 if success_gate:
                     pair_success_cache[run_idx] = run_pair_success(run, edge_idx, reward_config)
                 n_pair_ok += 1
-        except Exception:
+        except Exception as err:
+            log.debug(f"No pair reward for run {run_idx}: {err}")
             pass   # the run falls back to its scalar reward
         if (run_idx + 1) % 100 == 0 or (run_idx + 1) == len(runs):
             log.debug(f"  {run_idx + 1}/{len(runs)} runs ({n_pair_ok} with pair rewards)...")
@@ -665,7 +667,7 @@ def build_pair_advantages(runs: List[Dict], graph_cache: List,
     return advantages
 
 
-def assign_run_rewards(runs: List[Dict], reward_config: Dict) -> int:
+def assign_run_rewards(runs: list[dict], reward_config: dict) -> int:
     """Set run["_bc_reward"] = max(0, reward) on every run (the scalar AWR
     weight is exp(r / beta)); returns the number of positive-reward runs."""
     filtered_rc = reward_kwargs(reward_config)
@@ -676,7 +678,7 @@ def assign_run_rewards(runs: List[Dict], reward_config: Dict) -> int:
         try:
             with open(Path(run["run_dir"]) / "graph_info.json") as f:
                 gi = json.load(f)
-            site_cnts: Dict[int, int] = {}
+            site_cnts: dict[int, int] = {}
             for bd in gi.get("sites", {}).values():
                 site_cnts[bd["site"]] = site_cnts.get(bd["site"], 0) + 1
             nsubs_per_site = [site_cnts[s] for s in sorted(site_cnts)]
@@ -686,7 +688,8 @@ def assign_run_rewards(runs: List[Dict], reward_config: Dict) -> int:
             if r > 0:
                 n_pos += 1
                 total_pos += r
-        except Exception:
+        except Exception as err:
+            log.debug(f"No BC reward for {run.get('run_dir')}: {err}")
             run["_bc_reward"] = 0.0
     log.info(f"  Positive-reward runs: {n_pos}/{len(runs)}  "
              f"(total positive reward mass: {total_pos:.2f})")

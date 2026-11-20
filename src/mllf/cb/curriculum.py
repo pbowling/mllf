@@ -10,7 +10,6 @@ training driver importable as a library (see ``mllf.cli.train_workflow``).
 import logging
 import re
 from pathlib import Path
-from typing import Dict, List, Optional
 
 import numpy as np
 import torch
@@ -19,7 +18,7 @@ import torch
 log = logging.getLogger(__name__)
 
 
-def build_system_index(systems_cfg: List[Dict]) -> Dict[str, int]:
+def build_system_index(systems_cfg: list[dict]) -> dict[str, int]:
     """Stable system-name -> integer index map for ``ContextBaseline``'s
     system embedding, built once from the config's ``systems:`` list order.
 
@@ -35,11 +34,11 @@ def build_system_index(systems_cfg: List[Dict]) -> Dict[str, int]:
     return idx
 
 
-def filter_combos_by_curriculum(combos: List[Path],
+def filter_combos_by_curriculum(combos: list[Path],
                                 min_sites: int, max_sites: int,
                                 min_subs_per_site: int = 1,
-                                max_subs_per_site: Optional[int] = None,
-                                whitelist: Optional[List[str]] = None) -> List[Path]:
+                                max_subs_per_site: int | None = None,
+                                whitelist: list[str] | None = None) -> list[Path]:
     """Keep combos whose encoded site and substituent counts meet the limits.
 
     If provided, ``whitelist`` further restricts results to matching names.
@@ -48,7 +47,7 @@ def filter_combos_by_curriculum(combos: List[Path],
     for combo_path in combos:
         combo_name = Path(combo_path).name
         parts = combo_name.split('__')
-        subs_per_site: Dict[int, int] = {}
+        subs_per_site: dict[int, int] = {}
         for part in parts:
             if 'site' not in part:
                 continue
@@ -73,8 +72,8 @@ def filter_combos_by_curriculum(combos: List[Path],
     return filtered
 
 
-def filter_combos_by_transitions(combos: List, min_transitions: int,
-                                 lookback: int = 3) -> List:
+def filter_combos_by_transitions(combos: list, min_transitions: int,
+                                 lookback: int = 3) -> list:
     """Keep combos whose recent results meet the per-site transition floor."""
     qualifying = []
     for combo_dir in combos:
@@ -93,8 +92,8 @@ def filter_combos_by_transitions(combos: List, min_transitions: int,
                 if tv and min(tv) >= min_transitions:
                     qualified = True
                     break
-            except Exception:
-                pass
+            except Exception as err:
+                log.debug(f"Could not read {rd / 'epoch_results.pt'}: {err}")
         if qualified:
             qualifying.append(combo_dir)
     return qualifying
@@ -102,7 +101,7 @@ def filter_combos_by_transitions(combos: List, min_transitions: int,
 
 def apply_stage_combo_filter(train_combos, stage, curriculum_config, stage_idx, seed,
                              apply_transition_filter: bool = True,
-                             combo_system_map: Optional[Dict[str, Dict]] = None):
+                             combo_system_map: dict[str, dict] | None = None):
     """Apply curriculum + optional transition filter for a given stage config.
 
     A stage may list ``systems: [name, ...]`` to train on only those systems
@@ -140,10 +139,10 @@ def apply_stage_combo_filter(train_combos, stage, curriculum_config, stage_idx, 
     return combos
 
 
-def sample_combos_stratified(system_combo_pools: Dict[str, List[str]],
+def sample_combos_stratified(system_combo_pools: dict[str, list[str]],
                              n_total: int = 500,
                              min_per_system: int = 5,
-                             seed: Optional[int] = None) -> List[str]:
+                             seed: int | None = None) -> list[str]:
     """Sample combos with uniform minimum allocation per system, then proportional.
 
     Guarantees each system gets at least min_per_system combos, then allocates

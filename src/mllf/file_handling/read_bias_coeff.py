@@ -1,6 +1,11 @@
+"""Read ALF bias coefficients from variables files.
+
+Old-style ``variables<n>.inp`` files hold flat CHARMM values; new-style
+``variables<n>.py`` files hold the matrix form in a YAML ``bias_string``.
+``read_bias_coeff`` picks the parser from the file name.
+"""
 import re
 from pathlib import Path
-from typing import List, Optional
 
 import yaml
 
@@ -24,7 +29,7 @@ FLAT_TO_MATRIX_LINEAR = 1.0       # matrix b     = FLAT_TO_MATRIX_LINEAR * flat 
 NONLINEAR_SIGN_KEY = "_nonlinear_sign_convention"
 
 
-def _extract_nsubs(content: str, prep_dir: Optional[Path] = None) -> Optional[List[int]]:
+def _extract_nsubs(content: str, prep_dir: Path | None = None) -> list[int] | None:
     """Return nsubs_per_site as a list of ints from the first source that works.
 
     Tries in order:
@@ -43,7 +48,7 @@ def _extract_nsubs(content: str, prep_dir: Optional[Path] = None) -> Optional[Li
                 nsubs = list(alf['nsubs'])
                 if all(isinstance(n, int) for n in nsubs):
                     return nsubs
-        except Exception:
+        except (yaml.YAMLError, TypeError):
             pass
 
     # 2. prep_dir/alf_info.py
@@ -53,18 +58,14 @@ def _extract_nsubs(content: str, prep_dir: Optional[Path] = None) -> Optional[Li
             alf_content = alf_py.read_text()
             m2 = re.search(r"alf_info\['nsubs'\]\s*=\s*(\[[^\]]+\])", alf_content)
             if m2:
-                try:
-                    return [int(x) for x in re.findall(r'\d+', m2.group(1))]
-                except Exception:
-                    pass
+                # Only digit runs are matched, so int() cannot fail.
+                return [int(x) for x in re.findall(r'\d+', m2.group(1))]
 
     # 3. Module-level nsubs assignment
     m3 = re.search(r'^nsubs\s*=\s*(\[[^\]]+\])', content, re.MULTILINE)
     if m3:
-        try:
-            return [int(x) for x in re.findall(r'\d+', m3.group(1))]
-        except Exception:
-            pass
+        # Only digit runs are matched, so int() cannot fail.
+        return [int(x) for x in re.findall(r'\d+', m3.group(1))]
 
     return None
 
@@ -76,7 +77,7 @@ def parse_old(filename):
     are the negatives of the c/x/s matrix entries (see FLAT_TO_MATRIX_NONLINEAR).
     """
     data = {"lams": {}, "cs": {}, "xs": {}, "ss": {}}
-    with open(filename, 'r') as file:
+    with open(filename) as file:
         for line in file:
             match = re.match(r'set\s+(\w+)\s*=\s*(-?\d+\.\d+)', line)
             if match:
@@ -119,7 +120,7 @@ def parse_new(filename, prep_dir=None):
     """
     data = {"lams": {}, "cs": {}, "xs": {}, "ss": {}}
 
-    with open(filename, 'r') as fh:
+    with open(filename) as fh:
         content = fh.read()
 
     # Method 1: Try to extract and parse bias_string directly

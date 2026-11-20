@@ -58,8 +58,8 @@ import json
 import math
 import random
 import re
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import torch
 import yaml
@@ -138,13 +138,13 @@ DEPTH_MIN_FRAMES = 5          # core and shoulder each need this many frames to 
 DEPTH_HELD_OFF_FRAMES = 20    # no core but this many shoulder frames: held off, step s down
 
 
-def _by_size(table: Dict, n: int) -> float:
+def _by_size(table: dict, n: int) -> float:
     keys = sorted(int(k) for k in table)
     k = max([x for x in keys if x <= n] or [keys[0]])
     return float(table[k] if k in table else table[str(k)])
 
 
-def depth_config(cfg) -> Optional[Dict]:
+def depth_config(cfg) -> dict | None:
     """bandit.endpoint_depth: false / None (off), true (defaults) or
     {targets: {size: K}, slopes: {size: dK/dS}, sd: .., groups_only: ..}.
     groups_only: the trainer applies it to group runs only; pair runs keep
@@ -161,8 +161,8 @@ def depth_config(cfg) -> Optional[Dict]:
             'groups_only': bool(cfg.get('groups_only', False))}
 
 
-def endpoint_depth(nodes_data: Optional[Dict], block: int,
-                   kT: float) -> Tuple[Optional[float], bool]:
+def endpoint_depth(nodes_data: dict | None, block: int,
+                   kT: float) -> tuple[float | None, bool]:
     """(K, held_off) for one block's own endpoint: K None when unmeasured;
     held_off when it has no core frames but DEPTH_HELD_OFF_FRAMES at its shoulder."""
     if not nodes_data:
@@ -174,8 +174,8 @@ def endpoint_depth(nodes_data: Optional[Dict], block: int,
     return None, core < DEPTH_MIN_FRAMES and sh >= DEPTH_HELD_OFF_FRAMES
 
 
-def depth_end_hindsight(s: float, depth: Optional[float], held_off: bool, n_site: int,
-                        cfg: Dict, step_cap: float = END_STEP_CAP) -> Tuple[float, float]:
+def depth_end_hindsight(s: float, depth: float | None, held_off: bool, n_site: int,
+                        cfg: dict, step_cap: float = END_STEP_CAP) -> tuple[float, float]:
     """Target and variance for s[i][j] from the depth of j's endpoint.
 
     The s summed over j's partners moves K_j by -slope per unit; the change
@@ -227,7 +227,7 @@ BIAS_DIMS = ('linear', 'quadratic', 'skew', 'end')   # policy output columns
 OFFSET_DIMS = {name: d for d, name in enumerate(BIAS_DIMS)}
 
 
-def read_applied_biases(run_dir) -> Optional[Dict[str, List]]:
+def read_applied_biases(run_dir) -> dict[str, list] | None:
     """The b/c/x/s matrices a run actually used, from its ``variables.py``."""
     path = Path(run_dir) / 'variables.py'
     if not path.exists():
@@ -237,7 +237,7 @@ def read_applied_biases(run_dir) -> Optional[Dict[str, List]]:
         return None
     try:
         data = yaml.safe_load(m.group(2))
-    except Exception:
+    except yaml.YAMLError:
         return None
     b = data.get('b')
     if b and isinstance(b[0], list):
@@ -245,7 +245,7 @@ def read_applied_biases(run_dir) -> Optional[Dict[str, List]]:
     return {'b': b, 'c': data.get('c'), 'x': data.get('x'), 's': data.get('s')}
 
 
-def _capped(delta: float, cap: float, base_var: float) -> Tuple[float, float]:
+def _capped(delta: float, cap: float, base_var: float) -> tuple[float, float]:
     """Clip a step to the trust region; variance adds linearization and clipping."""
     clipped = max(-cap, min(cap, delta))
     var = base_var + (LINEARIZATION_FRAC * clipped) ** 2
@@ -254,9 +254,9 @@ def _capped(delta: float, cap: float, base_var: float) -> Tuple[float, float]:
     return clipped, var
 
 
-def linear_hindsight(db: float, p_i: float, p_j: float, transitions: Optional[int],
+def linear_hindsight(db: float, p_i: float, p_j: float, transitions: int | None,
                      kT: float, step_cap: float = LINEAR_STEP_CAP,
-                     node_transitions: Optional[Tuple[int, int]] = None) -> Tuple[float, float]:
+                     node_transitions: tuple[int, int] | None = None) -> tuple[float, float]:
     """Target and variance for db = b[j] - b[i] from the pair's populations.
 
     Both sampled and crossing: the balancing value, with variance from the
@@ -293,9 +293,9 @@ def linear_hindsight(db: float, p_i: float, p_j: float, transitions: Optional[in
     return db + clipped, var
 
 
-def quadratic_hindsight(c: float, barrier: Optional[float], barrier_target: float,
+def quadratic_hindsight(c: float, barrier: float | None, barrier_target: float,
                         slope: float = BARRIER_C_SLOPE,
-                        step_cap: float = QUADRATIC_STEP_CAP) -> Tuple[float, float]:
+                        step_cap: float = QUADRATIC_STEP_CAP) -> tuple[float, float]:
     """Target and variance for c from the pair's midpoint barrier."""
     if not is_finite(barrier):
         return c, math.inf
@@ -304,7 +304,7 @@ def quadratic_hindsight(c: float, barrier: Optional[float], barrier_target: floa
     return c + clipped, var
 
 
-def skew_hindsight(x_lh: float, x_hl: float, skew: Optional[float],
+def skew_hindsight(x_lh: float, x_hl: float, skew: float | None,
                    step_cap: float = SKEW_STEP_CAP):
     """Targets and variances for (x[lo][hi], x[hi][lo]) from the skew asymmetry.
 
@@ -318,7 +318,7 @@ def skew_hindsight(x_lh: float, x_hl: float, skew: Optional[float],
     return (x_lh + step, var), (x_hl - step, var)
 
 
-def end_hindsight(s_lh: float, s_hl: float, end: Optional[float],
+def end_hindsight(s_lh: float, s_hl: float, end: float | None,
                   step_cap: float = END_STEP_CAP):
     """Targets and variances for (s[lo][hi], s[hi][lo]) from the end asymmetry.
 
@@ -334,7 +334,7 @@ def end_hindsight(s_lh: float, s_hl: float, end: Optional[float],
     return (s_lh + d_lh, v_lh), (s_hl + d_hl, v_hl)
 
 
-def endpoint_held_off(endpoints: Optional[Dict], side: str) -> bool:
+def endpoint_held_off(endpoints: dict | None, side: str) -> bool:
     """Whether the trajectory crowds up to an endpoint ('lo'/'hi') without holding it."""
     if not endpoints or not endpoints.get('edge'):
         return False
@@ -345,7 +345,7 @@ def endpoint_held_off(endpoints: Optional[Dict], side: str) -> bool:
 
 
 def held_off_end_hindsight(s: float, reference: float = END_REFERENCE_S,
-                           fraction: float = END_REFERENCE_FRACTION) -> Tuple[float, float]:
+                           fraction: float = END_REFERENCE_FRACTION) -> tuple[float, float]:
     """Target and variance for an end bias that holds lambda off its endpoint.
 
     Moves ``fraction`` of the way to ``reference``; a direction more than a
@@ -358,7 +358,7 @@ def held_off_end_hindsight(s: float, reference: float = END_REFERENCE_S,
     return s - step, max((step / 2.0) ** 2, 1e-4)
 
 
-def _pair_transitions(saved_data: Dict, key: str) -> Optional[int]:
+def _pair_transitions(saved_data: dict, key: str) -> int | None:
     pair_trans = saved_data.get('transition_pairs') or {}
     if key in pair_trans:
         return pair_trans[key]
@@ -370,10 +370,10 @@ def _pair_transitions(saved_data: Dict, key: str) -> Optional[int]:
     return site_trans[0] if len(site_trans) == 1 else None
 
 
-def site_nodes(edge_index: torch.Tensor) -> Dict[int, List[int]]:
+def site_nodes(edge_index: torch.Tensor) -> dict[int, list[int]]:
     """Node -> sorted nodes of its site. Online graphs have edges only within
     a site, so the sites are the connected components of ``edge_index``."""
-    parent: Dict[int, int] = {}
+    parent: dict[int, int] = {}
 
     def find(x):
         while parent.setdefault(x, x) != x:
@@ -383,14 +383,14 @@ def site_nodes(edge_index: torch.Tensor) -> Dict[int, List[int]]:
     for k in range(edge_index.size(1)):
         a, b = int(edge_index[0, k]), int(edge_index[1, k])
         parent[find(a)] = find(b)
-    groups: Dict[int, List[int]] = {}
+    groups: dict[int, list[int]] = {}
     for n in list(parent):
         groups.setdefault(find(n), []).append(n)
     return {n: sorted(g) for g in groups.values() for n in g}
 
 
-def node_transition_counts(saved_data: Dict, nodes: Sequence[int],
-                           block_offset: int = 2) -> Optional[Dict[int, int]]:
+def node_transition_counts(saved_data: dict, nodes: Sequence[int],
+                           block_offset: int = 2) -> dict[int, int] | None:
     """Transitions into or out of each node over all its partners on the site
     (from ``transition_pairs``); None if the per-pair breakdown is missing."""
     pair_trans = saved_data.get('transition_pairs') or {}
@@ -407,16 +407,16 @@ def node_transition_counts(saved_data: Dict, nodes: Sequence[int],
 
 
 def _site_transitions(
-        saved_data: Dict, nodes: Sequence[int], block_offset: int = 2) -> Optional[int]:
+        saved_data: dict, nodes: Sequence[int], block_offset: int = 2) -> int | None:
     """Total transitions between the site's substituents (None if unknown)."""
     counts = node_transition_counts(saved_data, nodes, block_offset)
     return None if counts is None else sum(counts.values()) // 2
 
 
-def pair_succeeded(saved_data: Dict, i: int, j: int, block_offset: int = 2,
+def pair_succeeded(saved_data: dict, i: int, j: int, block_offset: int = 2,
                    min_fraction: float = SUCCESS_MIN_FRACTION,
                    min_transitions: int = SUCCESS_MIN_TRANSITIONS,
-                   site: Optional[Sequence[int]] = None) -> bool:
+                   site: Sequence[int] | None = None) -> bool:
     """Balanced (minority fraction) and crossing (pair transitions) in this run.
 
     ``site``: the nodes on the pair's site. With more than two, lambda moves
@@ -439,7 +439,7 @@ def pair_succeeded(saved_data: Dict, i: int, j: int, block_offset: int = 2,
     return T is not None and T >= min_transitions
 
 
-def hindsight_targets(edge_index: torch.Tensor, applied: Dict[str, List], saved_data: Dict,
+def hindsight_targets(edge_index: torch.Tensor, applied: dict[str, list], saved_data: dict,
                       barrier_target: float, temperature: float = DEFAULT_TEMPERATURE,
                       block_offset: int = 2,
                       linear_step_cap: float = LINEAR_STEP_CAP,
@@ -447,7 +447,7 @@ def hindsight_targets(edge_index: torch.Tensor, applied: Dict[str, List], saved_
                       skew_step_cap: float = SKEW_STEP_CAP,
                       end_step_cap: float = END_STEP_CAP,
                       end_reference: float = END_REFERENCE_S,
-                      endpoint_depth_cfg: Optional[Dict] = None,
+                      endpoint_depth_cfg: dict | None = None,
                       return_directional: bool = False):
     """Per-edge hindsight targets for all four heads.
 
@@ -490,7 +490,7 @@ def hindsight_targets(edge_index: torch.Tensor, applied: Dict[str, List], saved_
     endpoints = saved_data.get('endpoint_pairs') or {}
     nodes_data = saved_data.get('endpoint_nodes')
     sites = site_nodes(edge_index)
-    node_trans: Dict[Tuple[int, ...], Optional[Dict[int, int]]] = {}
+    node_trans: dict[tuple[int, ...], dict[int, int] | None] = {}
 
     def _m(mat, r, c):
         try:
@@ -554,14 +554,14 @@ def hindsight_targets(edge_index: torch.Tensor, applied: Dict[str, List], saved_
     return targets, var
 
 
-def grow_directional_b_steps(state: Dict, system: str, labels: List[Tuple[int, int]],
+def grow_directional_b_steps(state: dict, system: str, labels: list[tuple[int, int]],
                              edge_index: torch.Tensor, targets: torch.Tensor,
-                             directional: torch.Tensor, applied: Dict[str, List],
+                             directional: torch.Tensor, applied: dict[str, list],
                              base_step: float = LINEAR_STEP_CAP,
                              max_step: float = LINEAR_STEP_MAX,
-                             var: Optional[torch.Tensor] = None,
-                             skip: Optional[torch.Tensor] = None,
-                             counts: Optional[Dict[str, int]] = None) -> Tuple[int, int]:
+                             var: torch.Tensor | None = None,
+                             skip: torch.Tensor | None = None,
+                             counts: dict[str, int] | None = None) -> tuple[int, int]:
     """Directional b targets for trapped pairs: grow the step, then bracket (in place).
 
     ``targets``/``directional`` are ``hindsight_targets`` outputs, whose
@@ -598,7 +598,7 @@ def grow_directional_b_steps(state: Dict, system: str, labels: List[Tuple[int, i
     store = state.setdefault(OFFSET_KEY, {})
     b = applied.get('b') or []
     grown = bracketed = 0
-    by_pair: Dict[str, List[Tuple[int, int, int, bool]]] = {}
+    by_pair: dict[str, list[tuple[int, int, int, bool]]] = {}
     for k, i, j, key, forward in _edges(edge_index, labels, system):
         by_pair.setdefault(key, []).append((k, i, j, forward))
     for key, edges in by_pair.items():
@@ -639,7 +639,7 @@ def grow_directional_b_steps(state: Dict, system: str, labels: List[Tuple[int, i
             entry['b_unlocks'] = int(entry.get('b_unlocks', 0)) + 1
             if counts is not None:
                 counts['b_unlocked'] = counts.get('b_unlocked', 0) + 1
-            for k2, i2, j2, fwd2 in edges:
+            for k2, _i2, _j2, fwd2 in edges:
                 targets[k2, 0] = (1.0 if fwd2 else -1.0) * target_c
                 if var is not None:
                     var[k2, 0] = (base_step / 2.0) ** 2
@@ -650,7 +650,7 @@ def grow_directional_b_steps(state: Dict, system: str, labels: List[Tuple[int, i
             width = abs(bracket['hi'] - bracket['lo'])
             entry['b_streak'] = {'dir': 0, 'n': 0}
             bracketed += 1
-            for k2, i2, j2, fwd2 in edges:
+            for k2, _i2, _j2, fwd2 in edges:
                 s2 = 1.0 if fwd2 else -1.0
                 targets[k2, 0] = s2 * target_c
                 if var is not None:
@@ -676,17 +676,17 @@ def grow_directional_b_steps(state: Dict, system: str, labels: List[Tuple[int, i
     return grown, bracketed
 
 
-def barrier_trapped_c_targets(state: Dict, system: str, labels: List[Tuple[int, int]],
+def barrier_trapped_c_targets(state: dict, system: str, labels: list[tuple[int, int]],
                               edge_index: torch.Tensor, targets: torch.Tensor,
                               var: torch.Tensor, directional: torch.Tensor,
-                              applied: Dict[str, List],
+                              applied: dict[str, list],
                               base_step: float = QUADRATIC_STEP_CAP,
                               max_step: float = QUADRATIC_STEP_MAX,
                               trap_width: float = BARRIER_TRAP_WIDTH,
                               grow: bool = True,
-                              pinned: Optional[torch.Tensor] = None,
-                              stranded: Optional[torch.Tensor] = None,
-                              counts: Optional[Dict[str, int]] = None) -> Tuple[int, int]:
+                              pinned: torch.Tensor | None = None,
+                              stranded: torch.Tensor | None = None,
+                              counts: dict[str, int] | None = None) -> tuple[int, int]:
     """Directional c targets where the run's lambda shows c is off (in place).
 
     c too low (step up): the run was ``pinned`` at its starting substituent
@@ -720,7 +720,7 @@ def barrier_trapped_c_targets(state: Dict, system: str, labels: List[Tuple[int, 
     store = state.setdefault(OFFSET_KEY, {}) if grow else state.get(OFFSET_KEY, {})
     cmat = applied.get('c') or []
     base_var = (base_step / 2.0) ** 2
-    by_pair: Dict[str, List[Tuple[int, int, int, bool]]] = {}
+    by_pair: dict[str, list[tuple[int, int, int, bool]]] = {}
     for k, i, j, key, forward in _edges(edge_index, labels, system):
         by_pair.setdefault(key, []).append((k, i, j, forward))
     n_up = n_down = 0
@@ -784,8 +784,8 @@ def barrier_trapped_c_targets(state: Dict, system: str, labels: List[Tuple[int, 
     return n_up, n_down
 
 
-def lambda_states(edge_index: torch.Tensor, saved_data: Dict, block_offset: int = 2,
-                  pinned_fraction: float = PINNED_FRACTION) -> Tuple[torch.Tensor, torch.Tensor]:
+def lambda_states(edge_index: torch.Tensor, saved_data: dict, block_offset: int = 2,
+                  pinned_fraction: float = PINNED_FRACTION) -> tuple[torch.Tensor, torch.Tensor]:
     """Per edge: was the pair's run pinned at its start, or stranded mid-way?
 
     pinned: lambda never left the substituent it starts on (the site's first;
@@ -825,7 +825,7 @@ def lambda_states(edge_index: torch.Tensor, saved_data: Dict, block_offset: int 
     return pinned, stranded
 
 
-def uncrossed_pairs(edge_index: torch.Tensor, saved_data: Dict,
+def uncrossed_pairs(edge_index: torch.Tensor, saved_data: dict,
                     block_offset: int = 2) -> torch.Tensor:
     """[E] bool: the run sampled at least one endpoint but never crossed the pair
     (0 pair transitions). Lambda staying on one side then reflects the barrier
@@ -859,7 +859,7 @@ def uncrossed_pairs(edge_index: torch.Tensor, saved_data: Dict,
     return out
 
 
-def held_off_counts(edge_index: torch.Tensor, saved_data: Dict, block_offset: int = 2) -> int:
+def held_off_counts(edge_index: torch.Tensor, saved_data: dict, block_offset: int = 2) -> int:
     """Number of (pair, endpoint) held off in this run (for logging)."""
     endpoints = saved_data.get('endpoint_pairs') or {}
     n = 0
@@ -896,14 +896,14 @@ def preact_weights(policy, targets: torch.Tensor, var: torch.Tensor, dims: Seque
 
 # Per-pair offsets and exploration
 
-def combo_node_labels(combo_path) -> Optional[List[Tuple[int, int]]]:
+def combo_node_labels(combo_path) -> list[tuple[int, int]] | None:
     """(original site, original sub) for each node, in node order."""
     path = Path(combo_path) / 'mapping.json'
     if not path.exists():
         return None
     try:
         entries = json.loads(path.read_text())
-    except Exception:
+    except (OSError, ValueError):
         return None
     nodes = {}
     for e in entries:
@@ -911,13 +911,13 @@ def combo_node_labels(combo_path) -> Optional[List[Tuple[int, int]]]:
     return [nodes[k] for k in sorted(nodes)]
 
 
-def pair_key(system: str, a: Tuple[int, int], b: Tuple[int, int]) -> Tuple[str, bool]:
+def pair_key(system: str, a: tuple[int, int], b: tuple[int, int]) -> tuple[str, bool]:
     """Canonical pair key and whether (a -> b) is the stored direction."""
     lo, hi = (a, b) if a <= b else (b, a)
     return f"{system}|s{lo[0]}|{lo[1]}|{hi[1]}", a <= b
 
 
-def edge_slot(dim: str, forward: bool) -> Tuple[str, float]:
+def edge_slot(dim: str, forward: bool) -> tuple[str, float]:
     """Offset slot and sign for one directed edge's coefficient.
 
     ``forward``: the edge runs from the pair's lower to its higher original sub.
@@ -944,10 +944,10 @@ def _edges(edge_index, labels, system):
             yield k, i, j, key, forward
 
 
-def record_pair_targets(state: Dict, system: str, labels: List[Tuple[int, int]],
+def record_pair_targets(state: dict, system: str, labels: list[tuple[int, int]],
                         edge_index: torch.Tensor, targets: torch.Tensor, var: torch.Tensor,
                         history: int = OFFSET_HISTORY, dims: Sequence[str] = BIAS_DIMS,
-                        directional: Optional[torch.Tensor] = None) -> int:
+                        directional: torch.Tensor | None = None) -> int:
     """Append each pair's finite hindsight targets to the bandit state.
 
     ``targets``/``var`` are [E, 4] (columns BIAS_DIMS). Linear and quadratic
@@ -984,12 +984,12 @@ def record_pair_targets(state: Dict, system: str, labels: List[Tuple[int, int]],
     return n
 
 
-def pair_offset(mean: float, observations: List, prior_sd: float) -> float:
+def pair_offset(mean: float, observations: list, prior_sd: float) -> float:
     """Shift from the model mean to its precision-weighted combination with the pair's targets."""
     return pair_offset_posterior(mean, observations, prior_sd)[0]
 
 
-def pair_offset_posterior(mean: float, observations: List, prior_sd: float) -> Tuple[float, float]:
+def pair_offset_posterior(mean: float, observations: list, prior_sd: float) -> tuple[float, float]:
     """(offset mean, offset variance): the model mean as a prior of sd ``prior_sd``
     combined with the pair's observations. No observations: (0, prior_sd^2)."""
     prec = 1.0 / prior_sd ** 2
@@ -1001,18 +1001,19 @@ def pair_offset_posterior(mean: float, observations: List, prior_sd: float) -> T
     return acc / prec, 1.0 / prec
 
 
-def explore_factor(entry: Optional[Dict], slot: str) -> float:
+def explore_factor(entry: dict | None, slot: str) -> float:
+    """The exploration factor of an entry's ``slot`` (1.0 if unset)."""
     return float(((entry or {}).get('explore') or {}).get(slot, 1.0))
 
 
-def apply_pair_offsets(actions: torch.Tensor, mean: torch.Tensor, state: Optional[Dict],
-                       system: str, labels: Optional[List[Tuple[int, int]]],
+def apply_pair_offsets(actions: torch.Tensor, mean: torch.Tensor, state: dict | None,
+                       system: str, labels: list[tuple[int, int]] | None,
                        edge_index: torch.Tensor,
-                       prior_sd: Optional[Dict[str, float]] = None,
+                       prior_sd: dict[str, float] | None = None,
                        sample: bool = False,
-                       base_sd: Optional[Dict[str, float]] = None,
+                       base_sd: dict[str, float] | None = None,
                        dims: Sequence[str] = BIAS_DIMS,
-                       rng: Optional[random.Random] = None) -> Tuple[torch.Tensor, int]:
+                       rng: random.Random | None = None) -> tuple[torch.Tensor, int]:
     """Shift each edge's actions by its pair's offset (on a copy).
 
     ``mean`` is the model's deterministic prediction (same shape as actions);
@@ -1041,13 +1042,13 @@ def apply_pair_offsets(actions: torch.Tensor, mean: torch.Tensor, state: Optiona
     rng = rng or random
 
     # One canonical model mean per (pair, slot): average over the pair's edges.
-    acc: Dict[Tuple[str, str], List[float]] = {}
-    for k, i, j, key, forward in _edges(edge_index, labels, system):
+    acc: dict[tuple[str, str], list[float]] = {}
+    for k, _i, _j, key, forward in _edges(edge_index, labels, system):
         for name in dims:
             slot, sign = edge_slot(name, forward)
             acc.setdefault((key, slot), []).append(sign * float(mean[k, OFFSET_DIMS[name]]))
 
-    offsets: Dict[Tuple[str, str], float] = {}
+    offsets: dict[tuple[str, str], float] = {}
     measured = set()
     for (key, slot), ms in acc.items():
         entry = store.get(key)
@@ -1072,7 +1073,7 @@ def apply_pair_offsets(actions: torch.Tensor, mean: torch.Tensor, state: Optiona
 
     out = actions.clone()
     shifted = set()
-    for k, i, j, key, forward in _edges(edge_index, labels, system):
+    for k, _i, _j, key, forward in _edges(edge_index, labels, system):
         for name in dims:
             slot, sign = edge_slot(name, forward)
             off = offsets.get((key, slot))
@@ -1086,7 +1087,7 @@ def apply_pair_offsets(actions: torch.Tensor, mean: torch.Tensor, state: Optiona
 
 
 def cap_quadratic(actions: torch.Tensor, mean: torch.Tensor,
-                  cap: Optional[Dict[str, float]]) -> Tuple[torch.Tensor, int]:
+                  cap: dict[str, float] | None) -> tuple[torch.Tensor, int]:
     """Keep each edge's c within the model's prediction +/- max(floor,
     fraction x abs(prediction)) (bandit key c_cap: {floor, fraction}), on a copy.
     Pair offsets and barrier-trap steps (apply_pair_offsets) can otherwise
@@ -1106,7 +1107,7 @@ def cap_quadratic(actions: torch.Tensor, mean: torch.Tensor,
     return out, int((capped != c).sum())
 
 
-def clamp_bias_bounds(values: torch.Tensor, bounds: Optional[Dict],
+def clamp_bias_bounds(values: torch.Tensor, bounds: dict | None,
                       dims=BIAS_DIMS) -> torch.Tensor:
     """Clamp each column of values (one per name in dims) to the stage's
     bias_bounds {dim: [low, high]} (either side null: open), on a copy.
@@ -1128,9 +1129,9 @@ def clamp_bias_bounds(values: torch.Tensor, bounds: Optional[Dict],
     return out
 
 
-def linear_edge_variance(state: Optional[Dict], system: str,
-                         labels: Optional[List[Tuple[int, int]]], edge_index: torch.Tensor,
-                         prior_sd: Optional[Dict[str, float]] = None) -> Optional[torch.Tensor]:
+def linear_edge_variance(state: dict | None, system: str,
+                         labels: list[tuple[int, int]] | None, edge_index: torch.Tensor,
+                         prior_sd: dict[str, float] | None = None) -> torch.Tensor | None:
     """[E] variance of each edge's b difference after its pair's offset: the
     offset posterior variance where the pair has linear observations, else the
     prior variance (the model alone). For weighting the per-site b fit in
@@ -1140,20 +1141,20 @@ def linear_edge_variance(state: Optional[Dict], system: str,
     store = (state or {}).get(OFFSET_KEY, {})
     sd = {**OFFSET_PRIOR_SD, **(prior_sd or {})}['linear']
     out = torch.full((edge_index.size(1),), sd ** 2, dtype=torch.float64)
-    for k, i, j, key, forward in _edges(edge_index, labels, system):
+    for k, _i, _j, key, _forward in _edges(edge_index, labels, system):
         obs = (store.get(key) or {}).get('linear')
         if obs:
             out[k] = pair_offset_posterior(0.0, obs, sd)[1]
     return out
 
 
-def update_exploration(state: Dict, system: str, labels: List[Tuple[int, int]],
-                       edge_index: torch.Tensor, var: torch.Tensor, saved_data: Dict,
+def update_exploration(state: dict, system: str, labels: list[tuple[int, int]],
+                       edge_index: torch.Tensor, var: torch.Tensor, saved_data: dict,
                        factor_max: float = EXPLORE_FACTOR_MAX,
                        dims: Sequence[str] = BIAS_DIMS,
                        persistent_failures: int = PERSISTENT_FAILURES,
                        min_transitions: int = SUCCESS_MIN_TRANSITIONS,
-                       min_fraction: float = SUCCESS_MIN_FRACTION) -> Tuple[int, int]:
+                       min_fraction: float = SUCCESS_MIN_FRACTION) -> tuple[int, int]:
     """Widen or narrow each pair's per-coefficient exploration after a run.
 
     Per pair: it failed (pair_succeeded) and the run gave no target for ANY of
@@ -1180,7 +1181,7 @@ def update_exploration(state: Dict, system: str, labels: List[Tuple[int, int]],
     widened = narrowed = 0
     # Pairs whose run gave a direction for at least one coefficient (either edge).
     explained = set()
-    for k, i, j, key, forward in _edges(edge_index, labels, system):
+    for k, _i, _j, key, _forward in _edges(edge_index, labels, system):
         if any(math.isfinite(float(var[k, OFFSET_DIMS[name]])) for name in dims):
             explained.add(key)
     sites = site_nodes(edge_index)
@@ -1207,7 +1208,7 @@ def update_exploration(state: Dict, system: str, labels: List[Tuple[int, int]],
     return widened, narrowed
 
 
-def pair_attention(state: Optional[Dict], system: str, labels: Optional[List[Tuple[int, int]]],
+def pair_attention(state: dict | None, system: str, labels: list[tuple[int, int]] | None,
                    edge_index: torch.Tensor, last_failed_bonus: float = 1.0) -> float:
     """Selection bonus for a combo from its pairs' own state.
 
@@ -1219,7 +1220,7 @@ def pair_attention(state: Optional[Dict], system: str, labels: Optional[List[Tup
         return 0.0
     store = state.get(OFFSET_KEY, {})
     scores = {}
-    for k, i, j, key, forward in _edges(edge_index, labels, system):
+    for _k, _i, _j, key, _forward in _edges(edge_index, labels, system):
         if key in scores:
             continue
         entry = store.get(key) or {}
@@ -1231,12 +1232,12 @@ def pair_attention(state: Optional[Dict], system: str, labels: Optional[List[Tup
     return sum(scores.values()) / len(scores) if scores else 0.0
 
 
-def record_pair_outcomes(state: Dict, system: str, labels: List[Tuple[int, int]],
-                         edge_index: torch.Tensor, saved_data: Dict,
-                         combo: Optional[str] = None, stage: Optional[str] = None,
+def record_pair_outcomes(state: dict, system: str, labels: list[tuple[int, int]],
+                         edge_index: torch.Tensor, saved_data: dict,
+                         combo: str | None = None, stage: str | None = None,
                          short: bool = False, short_min_transitions: int = 2,
                          short_min_fraction: float = SUCCESS_MIN_FRACTION,
-                         confirm: bool = True, epoch: Optional[int] = None,
+                         confirm: bool = True, epoch: int | None = None,
                          partial_min_transitions: int = 0, partial_runs: int = 0) -> None:
     """Store whether each pair's latest run failed (for pair_attention) and its
     consecutive failures, ``fail_streak`` (for update_exploration); count its
@@ -1275,7 +1276,7 @@ def record_pair_outcomes(state: Dict, system: str, labels: List[Tuple[int, int]]
     sites = site_nodes(edge_index)
     _, stranded = lambda_states(edge_index, saved_data)
     stuck = uncrossed_pairs(edge_index, saved_data) | stranded
-    for k, i, j, key, forward in _edges(edge_index, labels, system):
+    for k, i, j, key, _forward in _edges(edge_index, labels, system):
         if i < j:
             entry = store.setdefault(key, {})
             if short:
@@ -1318,10 +1319,10 @@ def record_pair_outcomes(state: Dict, system: str, labels: List[Tuple[int, int]]
                 entry['combos'] = combos[-REVISIT_COMBOS_KEPT:]
 
 
-def select_revisits(state: Optional[Dict], quota: Dict[str, int],
+def select_revisits(state: dict | None, quota: dict[str, int],
                     allowed: Callable[[str], bool],
                     successes_needed: int = REVISIT_SUCCESSES,
-                    max_visits: int = REVISIT_MAX_VISITS) -> Tuple[List[str], Dict[str, int]]:
+                    max_visits: int = REVISIT_MAX_VISITS) -> tuple[list[str], dict[str, int]]:
     """Combos to rerun this epoch so pairs already in progress keep being visited.
 
     A pair stays in the revisit pool from its first training visit until its
@@ -1337,7 +1338,7 @@ def select_revisits(state: Optional[Dict], quota: Dict[str, int],
     """
     store = (state or {}).get(OFFSET_KEY, {})
     counts = {'active': 0, 'satisfied': 0, 'exhausted': 0}
-    by_system: Dict[str, List[Tuple[int, str]]] = {}
+    by_system: dict[str, list[tuple[int, str]]] = {}
     for key, entry in store.items():
         visits = int(entry.get('visits', 0))
         if not visits or not entry.get('combos'):
@@ -1355,15 +1356,15 @@ def select_revisits(state: Optional[Dict], quota: Dict[str, int],
         combo = next((c for c in reversed(entry['combos']) if allowed(c)), None)
         if combo is not None:
             by_system.setdefault(system, []).append((visits, combo))
-    chosen: List[str] = []
+    chosen: list[str] = []
     for system, items in sorted(by_system.items()):
         items.sort(key=lambda t: (-t[0], t[1]))
         chosen += [c for _, c in items[:max(0, int(quota.get(system, 0)))]]
     return chosen, counts
 
 
-def merge_revisits(revisits: List[str], selected: List[str], system_of: Callable[[str], str],
-                   n_total: int, min_per_system: int = 0) -> List[str]:
+def merge_revisits(revisits: list[str], selected: list[str], system_of: Callable[[str], str],
+                   n_total: int, min_per_system: int = 0) -> list[str]:
     """This epoch's combos: the revisits, then each system topped up to
     ``min_per_system`` from ``selected`` (in its rank order), then the rest of
     ``selected`` up to ``n_total``. Combos are matched by (system, directory
@@ -1372,7 +1373,7 @@ def merge_revisits(revisits: List[str], selected: List[str], system_of: Callable
     def ident(c):
         return system_of(c), Path(c).name
     out, seen = [], set()
-    per_system: Dict[str, int] = {}
+    per_system: dict[str, int] = {}
 
     def add(c):
         k = ident(c)

@@ -16,6 +16,7 @@ EPILOG = ('Examples:\n'
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the ``mllf export`` arguments to ``parser``."""
     parser.add_argument('config', help='workflow YAML (systems, unimol, bandit, training)')
     parser.add_argument('--model', default=None,
                         help='checkpoint with policy_state_dict or policy_state')
@@ -31,6 +32,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def run(args: argparse.Namespace) -> None:
+    """Run ``mllf export`` with the parsed ``args``."""
     import torch
     import yaml
 
@@ -61,6 +63,7 @@ def run(args: argparse.Namespace) -> None:
 
 
 def main(argv=None):
+    """Parse ``argv`` (default: the command line) and run ``mllf export``."""
     from mllf.cli.common import run_command
     parser = argparse.ArgumentParser(description=DESCRIPTION, epilog=EPILOG,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)

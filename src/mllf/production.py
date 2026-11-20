@@ -28,7 +28,6 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional
 
 import yaml
 
@@ -48,12 +47,13 @@ _PRES = re.compile(r'site(\d+)_sub(\d+)_pres\.rtf$')
 
 
 def replica_name(k: int) -> str:
+    """Directory name of replica ``k``."""
     return f'replica_{k:02d}'
 
 
-def count_subs(prep: Path) -> List[int]:
+def count_subs(prep: Path) -> list[int]:
     """Substituents per site, from ``site<i>_sub<j>_pres.rtf``."""
-    found: Dict[int, set] = {}
+    found: dict[int, set] = {}
     for p in Path(prep).iterdir():
         m = _PRES.match(p.name)
         if m:
@@ -72,7 +72,7 @@ def count_subs(prep: Path) -> List[int]:
     return nsubs
 
 
-def _script_value(text: str, name: str) -> Optional[float]:
+def _script_value(text: str, name: str) -> float | None:
     m = re.search(rf'^{name}\s*=\s*([0-9.eE+-]+)', text, re.M)
     return float(m.group(1)) if m else None
 
@@ -86,7 +86,7 @@ def _temperature(*paths) -> float:
     return 298.15
 
 
-def resolve(config: Dict, base: Path = Path('.')) -> Dict:
+def resolve(config: dict, base: Path = Path('.')) -> dict:
     """The production settings with paths resolved and inputs checked."""
     cfg = {**DEFAULTS, **{k: v for k, v in config.items() if k not in ('analysis', 'slurm')}}
     cfg['slurm'] = config.get('slurm') or {}
@@ -125,7 +125,7 @@ def resolve(config: Dict, base: Path = Path('.')) -> Dict:
     return cfg
 
 
-def _check_variables(cfg: Dict) -> None:
+def _check_variables(cfg: dict) -> None:
     from mllf.file_handling.read_bias_coeff import parse_new
     nb = sum(cfg['nsubs'])
     data = parse_new(str(cfg['variables']))
@@ -137,13 +137,13 @@ def _check_variables(cfg: Dict) -> None:
                          f"{nb} substituents ({cfg['nsubs']})")
 
 
-def steps(cfg: Dict):
+def steps(cfg: dict):
     """(esteps, nsteps)."""
     per_ns = 1000.0 / cfg['timestep_ps']
     return int(round(cfg['equil_ns'] * per_ns)), int(round(cfg['ns'] * per_ns))
 
 
-def _info_text(cfg: Dict) -> str:
+def _info_text(cfg: dict) -> str:
     return ("import numpy as np\n"
             "info = {}\n"
             f"info['name'] = {cfg['name']!r}\n"
@@ -156,6 +156,7 @@ def _info_text(cfg: Dict) -> str:
 
 
 def finished(rep_dir: Path) -> bool:
+    """Whether the replica's output.out shows a normal termination."""
     from mllf.file_handling.read_output import terminated_normally
     out = rep_dir / 'output.out'
     return out.is_file() and terminated_normally(out.read_text(errors='replace'))
@@ -170,14 +171,14 @@ def _queued() -> set:
         return set()
 
 
-def _saved_config(cfg: Dict) -> Dict:
+def _saved_config(cfg: dict) -> dict:
     out = {}
     for k, v in cfg.items():
         out[k] = str(v) if isinstance(v, Path) else v
     return out
 
 
-def build_replica(cfg: Dict, k: int) -> Path:
+def build_replica(cfg: dict, k: int) -> Path:
     """Write replica k's directory (replacing its inputs, keeping nothing of
     an earlier attempt's output)."""
     d = cfg['out_dir'] / replica_name(k)
@@ -202,7 +203,7 @@ def build_replica(cfg: Dict, k: int) -> Path:
     return d
 
 
-def _sbatch(script: Path, cwd: Path, dependency: Optional[str] = None) -> str:
+def _sbatch(script: Path, cwd: Path, dependency: str | None = None) -> str:
     cmd = ['sbatch'] + ([f'--dependency={dependency}'] if dependency else []) + [str(script)]
     r = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True)
     if r.returncode != 0:
@@ -210,7 +211,7 @@ def _sbatch(script: Path, cwd: Path, dependency: Optional[str] = None) -> str:
     return r.stdout.strip().split()[-1]
 
 
-def analysis_command(out_dir: Path) -> List[str]:
+def analysis_command(out_dir: Path) -> list[str]:
     """The analysis job's commands: this interpreter and this copy of mllf.
 
     A copy run from a source tree (a worktree, or ``PYTHONPATH=src``) is put
@@ -227,7 +228,7 @@ def analysis_command(out_dir: Path) -> List[str]:
     return [f'export PYTHONPATH={quote(src)}${{PYTHONPATH:+:$PYTHONPATH}}', run]
 
 
-def submit(config: Dict, base: Path = Path('.'), dry_run: bool = False) -> Dict:
+def submit(config: dict, base: Path = Path('.'), dry_run: bool = False) -> dict:
     """Set up and submit the replicas not finished or queued, then the
     analysis. Returns {'replicas': {name: job id or 'finished' / 'queued'},
     'analysis': job id or None}."""
@@ -285,7 +286,8 @@ def submit(config: Dict, base: Path = Path('.'), dry_run: bool = False) -> Dict:
     return {'replicas': status, 'analysis': analysis_id}
 
 
-def load_config(out_dir: Path) -> Dict:
+def load_config(out_dir: Path) -> dict:
+    """The production config saved in ``out_dir``."""
     p = Path(out_dir) / CONFIG_NAME
     if not p.exists():
         raise FileNotFoundError(p)

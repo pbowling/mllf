@@ -2,7 +2,6 @@
 import json
 import logging
 from pathlib import Path
-from typing import Dict, List
 
 from mllf.file_handling.generate_combinations import is_combo_dir_name
 
@@ -10,7 +9,7 @@ from mllf.file_handling.generate_combinations import is_combo_dir_name
 log = logging.getLogger(__name__)
 
 
-def load_pretraining_runs(pretraining_dir: Path) -> List[Dict]:
+def load_pretraining_runs(pretraining_dir: Path) -> list[dict]:
     """Load all collected pretraining runs.
 
     Supports both flat and nested directory structures:
@@ -32,7 +31,7 @@ def load_pretraining_runs(pretraining_dir: Path) -> List[Dict]:
         if not metadata_file.exists():
             return None
 
-        with open(metadata_file, 'r') as f:
+        with open(metadata_file) as f:
             metadata = json.load(f)
 
         # Skip if simulation didn't terminate normally
@@ -46,7 +45,7 @@ def load_pretraining_runs(pretraining_dir: Path) -> List[Dict]:
             log.debug(f"  Skipping {run_dir.name}: no simulation_results.json")
             return None
 
-        with open(results_file, 'r') as f:
+        with open(results_file) as f:
             sim_results = json.load(f)
 
         return {
@@ -79,7 +78,7 @@ def load_pretraining_runs(pretraining_dir: Path) -> List[Dict]:
     return runs
 
 
-def read_manifest(path) -> List[str]:
+def read_manifest(path) -> list[str]:
     """Pretraining directories listed in a manifest: a JSON list, a JSON
     object with a 'directories' list, or one path per line."""
     content = Path(path).read_text().strip()
@@ -101,7 +100,7 @@ def system_label(pretraining_dir: Path) -> str:
     return pretraining_dir.parent.name if is_combo_dir_name(label) else label
 
 
-def load_runs_from_dirs(pretraining_dirs: List) -> List[Dict]:
+def load_runs_from_dirs(pretraining_dirs: list) -> list[dict]:
     """Every run of every directory, each tagged with ``system_label``
     (matched by ``PretrainOptions.system_emphasis``), and each run once.
 

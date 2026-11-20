@@ -15,6 +15,7 @@ EPILOG = ('The options override the config\'s bandit.regression keys of the same
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the ``mllf replay`` arguments to ``parser``."""
     parser.add_argument('config', help='workflow YAML (bandit.regression block)')
     parser.add_argument('--cache', default=None, metavar='FILE',
                         help='output file (regression.replay_cache); must not exist yet')
@@ -50,6 +51,7 @@ def replay_config(full_config: dict, args: argparse.Namespace) -> dict:
 
 
 def run(args: argparse.Namespace) -> int:
+    """Run ``mllf replay`` with the parsed ``args``."""
     import yaml
 
     from mllf.cb.bandit_config import with_hindsight_defaults
@@ -77,6 +79,7 @@ def run(args: argparse.Namespace) -> int:
 
 
 def main(argv=None):
+    """Parse ``argv`` (default: the command line) and run ``mllf replay``."""
     from mllf.cli.common import run_command
     parser = argparse.ArgumentParser(description=DESCRIPTION, epilog=EPILOG,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)

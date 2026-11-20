@@ -8,7 +8,6 @@ submission. The script's options come from the config's ``slurm:`` block
 """
 import subprocess
 from pathlib import Path
-from typing import Dict
 
 from mllf.slurm import job_script, quote
 
@@ -16,7 +15,7 @@ from mllf.slurm import job_script, quote
 def submit_epoch_simulation(
     combo_path: str,
     epoch_dir: str,
-    config: Dict,
+    config: dict,
     solvent_state: str = 'solv',
 ) -> str:
     """Write run_epoch.sh to *epoch_dir* and submit it via sbatch.

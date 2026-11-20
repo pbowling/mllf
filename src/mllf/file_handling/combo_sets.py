@@ -34,7 +34,6 @@ its first substituent, like any single-site combo). A system without
 import json
 import re
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 
 ALF_GROUPS = 'alf_groups'
@@ -49,7 +48,7 @@ def _natural_key(p: Path):
     return (int(m.group(1)) if m else 10 ** 9, p.name)
 
 
-def rtf_signature(path) -> Tuple[Optional[str], tuple]:
+def rtf_signature(path) -> tuple[str | None, tuple]:
     """(source-ligand tag, sorted (atom name, type, charge)) of a fragment's
     pres.rtf: the substituent's identity independent of its numbering, its
     PRES name and its coordinates (ALF groups were sometimes prepared with
@@ -70,7 +69,7 @@ def rtf_signature(path) -> Tuple[Optional[str], tuple]:
     return source, tuple(sorted(atoms))
 
 
-def _alf_dataset_dirs(system: str, root: Path) -> List[Path]:
+def _alf_dataset_dirs(system: str, root: Path) -> list[Path]:
     """``<system>_group*`` under root (``_vac`` also as ``_vacuum``), else the
     ``<system>`` dataset itself as one group."""
     names = [system] + ([system[:-4] + '_vacuum'] if system.endswith('_vac') else [])
@@ -83,7 +82,7 @@ def _alf_dataset_dirs(system: str, root: Path) -> List[Path]:
 
 
 def read_alf_groups(system: str, alf_root,
-                    input_dir) -> Tuple[List[Dict[int, List[int]]], List[str]]:
+                    input_dir) -> tuple[list[dict[int, list[int]]], list[str]]:
     """ALF's groups for ``system``: [{site: [subs in ALF's node order]}] in the
     system's own numbering, and warnings.
 
@@ -94,8 +93,8 @@ def read_alf_groups(system: str, alf_root,
     substituent (fixed, not perturbed)."""
     root = Path(alf_root)
     prep = Path(input_dir) / 'prep'
-    ours: Dict[tuple, List[Tuple[int, int]]] = {}
-    by_atoms: Dict[tuple, List[Tuple[int, int]]] = {}
+    ours: dict[tuple, list[tuple[int, int]]] = {}
+    by_atoms: dict[tuple, list[tuple[int, int]]] = {}
     for f in prep.glob('site*_sub*_pres.rtf'):
         m = re.match(r'site(\d+)_sub(\d+)_', f.name)
         if m:
@@ -111,7 +110,7 @@ def read_alf_groups(system: str, alf_root,
             warnings.append(f"{gdir.name}: no run with graph_info.json; skipped")
             continue
         nodes = json.loads(info_path.read_text()).get('sites', {})
-        group: Dict[int, List[int]] = {}
+        group: dict[int, list[int]] = {}
         for label, node in sorted(nodes.items(), key=lambda kv: (kv[1]['site'], kv[1]['sub'])):
             # The dataset's own prep copy (the master file the node names) is
             # what pretraining used and may carry corrections (e.g. re-prepped
@@ -153,7 +152,7 @@ def read_alf_groups(system: str, alf_root,
     return groups, warnings
 
 
-def group_combo_info(prefix: str, index: int, group: Dict[int, List[int]], out_dir) -> Dict:
+def group_combo_info(prefix: str, index: int, group: dict[int, list[int]], out_dir) -> dict:
     """combo_info (create_single_combination_dir) for one group; each site's
     first substituent is its reference. The name keeps the
     ``site{n}_subs_{a}_{b}`` parts the curriculum filters read."""
@@ -171,7 +170,7 @@ def is_group_combo(combo_path) -> bool:
     return Path(str(combo_path)).name.startswith('group')
 
 
-def reversed_pair(combo_path, registry: Optional[Dict[str, Dict]] = None) -> Optional[str]:
+def reversed_pair(combo_path, registry: dict[str, dict] | None = None) -> str | None:
     """The reverse-orientation partner of a one-site pair combo
     (``pair07_site1_subs_1_9`` -> ``pair07r_site1_subs_9_1``, in the same
     directory): the same pair with lambda starting on the other substituent.
@@ -191,8 +190,8 @@ def reversed_pair(combo_path, registry: Optional[Dict[str, Dict]] = None) -> Opt
     return info['path']
 
 
-def group_pairs(groups: List[Dict[int, List[int]]],
-                reference_only: bool = False) -> List[Tuple[int, int, int]]:
+def group_pairs(groups: list[dict[int, list[int]]],
+                reference_only: bool = False) -> list[tuple[int, int, int]]:
     """Unique within-site pairs (site, a, b) over the groups, a before b in
     the group's order (so a group's reference comes first). reference_only:
     only pairs with the group site's reference."""
@@ -208,9 +207,9 @@ def group_pairs(groups: List[Dict[int, List[int]]],
     return out
 
 
-def build_combo_sets(sys_entry: Dict, alf_root=None,
-                     registry: Optional[Dict[str, Dict]] = None
-                     ) -> Tuple[Dict[str, List[str]], List[str]]:
+def build_combo_sets(sys_entry: dict, alf_root=None,
+                     registry: dict[str, dict] | None = None
+                     ) -> tuple[dict[str, list[str]], list[str]]:
     """The system's ``combo_sets`` as {set name: [combo paths]}, plus warnings.
 
     These combos are in no manifest; their combo infos are added to
@@ -222,11 +221,11 @@ def build_combo_sets(sys_entry: Dict, alf_root=None,
         return {}, []
     system = sys_entry.get('name')
     out_dir = Path(sys_entry['out_dir'])
-    warnings: List[str] = []
-    alf: Optional[List[Dict[int, List[int]]]] = None
-    sets: Dict[str, List[str]] = {}
-    groups_of: Dict[str, List[Dict[int, List[int]]]] = {}   # explicit group sets, by name
-    infos: List[Dict] = []
+    warnings: list[str] = []
+    alf: list[dict[int, list[int]]] | None = None
+    sets: dict[str, list[str]] = {}
+    groups_of: dict[str, list[dict[int, list[int]]]] = {}   # explicit group sets, by name
+    infos: list[dict] = []
     for set_name, how in spec.items():
         pairs_mode = None          # None, 'all' or 'ref'
         if isinstance(how, dict):

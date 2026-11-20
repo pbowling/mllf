@@ -21,8 +21,8 @@ replicas. Writes, under ``<production>/analysis``:
 """
 import json
 import logging
+from collections.abc import Sequence
 from pathlib import Path
-from typing import List, Optional, Sequence
 
 import numpy as np
 
@@ -38,7 +38,7 @@ MIN_FRACTION = 0.01              # endpoint fraction flagged below this
 MIN_ENTRIES_PER_NS = 2.0         # entries per ns flagged below this
 
 
-def _system_names(rep_dir: Path, nsubs: Sequence[int]) -> Optional[List[List[str]]]:
+def _system_names(rep_dir: Path, nsubs: Sequence[int]) -> list[list[str]] | None:
     """Each substituent's number in the full system, from mapping.json."""
     p = rep_dir / 'mapping.json'
     if not p.is_file():
@@ -96,9 +96,9 @@ def load_replicas(out_dir: Path, nsubs: Sequence[int], discard_ns: float, stride
     return reps, notes
 
 
-def analyze_production(out_dir, out=None, discard_ns: Optional[float] = None,
-                       cutoff: Optional[float] = None, n_boot: Optional[int] = None,
-                       stride: Optional[int] = None, potts: Optional[bool] = None,
+def analyze_production(out_dir, out=None, discard_ns: float | None = None,
+                       cutoff: float | None = None, n_boot: int | None = None,
+                       stride: int | None = None, potts: bool | None = None,
                        fmt: str = 'png', only=None) -> Path:
     """Analyze the production in ``out_dir``; returns the report's path.
     Unset options come from the production's ``analysis:`` settings."""
@@ -190,6 +190,7 @@ def analyze_production(out_dir, out=None, discard_ns: Optional[float] = None,
 
 def report_text(out_dir, cfg, reps, samp, res, df, names, notes, discard_ns, cutoff, n_boot,
                 stride, output) -> str:
+    """The text report of a production analysis."""
     nsubs = [int(n) for n in cfg['nsubs']]
     ref = df.iloc[res['reference']]
     lines = [f"Production analysis: {out_dir}", '',

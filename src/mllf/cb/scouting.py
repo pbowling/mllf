@@ -30,8 +30,8 @@ import json
 import logging
 import subprocess
 import time
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
 
 import torch
 
@@ -58,12 +58,12 @@ RUN = 'run_001'
 DIMS = {0: 'b', 1: 'c'}
 
 
-def model_path(config: Dict) -> str:
+def model_path(config: dict) -> str:
     """The model a stage starts from: deploy.model_path, else pretrain.model_path."""
     return (config.get('deploy') or {}).get('model_path') or config['pretrain']['model_path']
 
 
-def load_policy(config: Dict, device: str, path: Optional[str] = None):
+def load_policy(config: dict, device: str, path: str | None = None):
     """The starting model, in eval mode."""
     from mllf.cb.training_setup import build_policy, check_pretrain_inputs
     path = path or model_path(config)
@@ -74,7 +74,7 @@ def load_policy(config: Dict, device: str, path: Optional[str] = None):
     return policy.eval()
 
 
-def scouting_stage(config: Dict, name: Optional[str] = None) -> Dict:
+def scouting_stage(config: dict, name: str | None = None) -> dict:
     """The stage scouting runs for: ``name``, else the first with a group_set."""
     stages = (config.get('curriculum') or {}).get('stages') or []
     for s in stages:
@@ -83,8 +83,8 @@ def scouting_stage(config: Dict, name: Optional[str] = None) -> Dict:
     raise ValueError(f"no stage {name!r}" if name else "no curriculum stage has a group_set")
 
 
-def stage_groups(config: Dict, sys_cfg: Dict, out: Path, stage: Dict,
-                 registry: Optional[Dict] = None) -> Tuple[Dict, List[str], set]:
+def stage_groups(config: dict, sys_cfg: dict, out: Path, stage: dict,
+                 registry: dict | None = None) -> tuple[dict, list[str], set]:
     """(system config with out_dir under <out>/simulations, group paths,
     reference pair keys). ``registry`` collects each combo's info, from which
     ``ensure_combo_dir_exists`` builds its directory."""
@@ -98,7 +98,7 @@ def stage_groups(config: Dict, sys_cfg: Dict, out: Path, stage: Dict,
     return sys_cfg, sets.get(stage['group_set'], []), refs
 
 
-def scout_pairs(combo: Path, run_dir: Optional[Path] = None) -> Optional[Dict]:
+def scout_pairs(combo: Path, run_dir: Path | None = None) -> dict | None:
     """{pair key: (bin, minority fraction, crossings)} from a scouting run, or
     None if it has not finished. Bins: crossing (both sampled, >= 1 crossing),
     sampled (both sampled, no crossing), one empty, both empty; crossings on a
@@ -149,7 +149,7 @@ def scout_tier(kind: str, frac: float, crossings: int) -> int:
     return 2
 
 
-def pair_uncertainty(policy, combo: Path, sys_cfg: Dict, config: Dict, device: str) -> Dict:
+def pair_uncertainty(policy, combo: Path, sys_cfg: dict, config: dict, device: str) -> dict:
     """{pair key: {'b', 'c', 'b_sd', 'c_sd'}} for every within-site pair: the
     posterior predictive mean and sd in physical units (sd from the raw
     posterior +/-1 sd mapped through the output nonlinearity), b in the pair
@@ -179,14 +179,14 @@ def pair_uncertainty(policy, combo: Path, sys_cfg: Dict, config: Dict, device: s
     return out
 
 
-def _systems(config: Dict, names: Optional[Iterable[str]]) -> List[Dict]:
+def _systems(config: dict, names: Iterable[str] | None) -> list[dict]:
     wanted = set(names) if names else None
     return [s for s in config.get('systems', []) if wanted is None or s.get('name') in wanted]
 
 
-def prepare(config: Dict, out: Path, model: Optional[str] = None,
-            systems: Optional[Iterable[str]] = None, stage_name: Optional[str] = None,
-            run_steps: Optional[Tuple[int, int]] = None, submit: bool = True) -> Dict[str, str]:
+def prepare(config: dict, out: Path, model: str | None = None,
+            systems: Iterable[str] | None = None, stage_name: str | None = None,
+            run_steps: tuple[int, int] | None = None, submit: bool = True) -> dict[str, str]:
     """Build, bias and (with ``submit``) submit one scouting run per group;
     returns {system/group: job id} of every submitted run (kept in
     <out>/jobs.json, so a repeated call submits only what is missing)."""
@@ -201,7 +201,7 @@ def prepare(config: Dict, out: Path, model: Optional[str] = None,
     jobs = json.loads(jobs_path.read_text()) if jobs_path.exists() else {}
     for sys_cfg in _systems(config, systems):
         name = sys_cfg['name']
-        registry: Dict[str, Dict] = {}
+        registry: dict[str, dict] = {}
         sys_cfg, groups, refs = stage_groups(config, sys_cfg, out, stage, registry)
         for g in groups:
             combo = ensure_combo_dir_exists(Path(g), sys_cfg, config, _lookup=registry)
@@ -238,7 +238,7 @@ def _queued(job_ids: Iterable[str]) -> set:
     return {ln.strip() for ln in sq.stdout.splitlines() if ln.strip()} & set(job_ids)
 
 
-def _ended(job_ids: Iterable[str]) -> Optional[set]:
+def _ended(job_ids: Iterable[str]) -> set | None:
     """The jobs sacct reports in a terminal state, or None without sacct."""
     try:
         sa = subprocess.run(['sacct', '-X', '-n', '-P', '-o', 'JobID,State',
@@ -270,8 +270,8 @@ def wait_for_jobs(job_ids: Iterable[str], poll_seconds: float = 60.0) -> None:
             time.sleep(poll_seconds)
 
 
-def summarize(config: Dict, out: Path, systems: Optional[Iterable[str]] = None,
-              stage_name: Optional[str] = None) -> Dict:
+def summarize(config: dict, out: Path, systems: Iterable[str] | None = None,
+              stage_name: str | None = None) -> dict:
     """Write scout_summary.json and pair_priority.json from the finished runs
     (module docstring); returns the summary."""
     out = Path(out)

@@ -33,8 +33,8 @@ c and b are not touched. Entries written with one ratio (``r`` / ``last``)
 read as that ratio for both terms.
 """
 import math
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
 
 import torch
 
@@ -67,7 +67,7 @@ END_COLS = (OFFSET_DIMS['skew'], OFFSET_DIMS['end'])   # x, s
 TERMS = ('x', 's')
 
 
-def correction_config(bandit_cfg: Optional[Dict]) -> Optional[Dict]:
+def correction_config(bandit_cfg: dict | None) -> dict | None:
     """bandit.group_correction merged over DEFAULTS; None when not set."""
     cfg = (bandit_cfg or {}).get('group_correction')
     if cfg is None or cfg is False:
@@ -82,29 +82,30 @@ def correction_config(bandit_cfg: Optional[Dict]) -> Optional[Dict]:
     return {**DEFAULTS, **cfg}
 
 
-def ratios(p: Dict) -> Tuple[float, float]:
+def ratios(p: dict) -> tuple[float, float]:
     """(r_x, r_s) of a pair entry; a one-ratio entry (``r``) gives it for both."""
     r = float(p.get('r', 1.0))
     return float(p.get('r_x', r)), float(p.get('r_s', r))
 
 
-def _corrected(p: Optional[Dict]) -> bool:
+def _corrected(p: dict | None) -> bool:
     return p is not None and min(ratios(p)) < 1.0
 
 
 def group_id(system: str, combo_name: str) -> str:
+    """Key of a group combo in the correction state."""
     return f"{system}|{combo_name}"
 
 
-def edge_id(system: str, a: Tuple[int, int], b: Tuple[int, int]) -> str:
+def edge_id(system: str, a: tuple[int, int], b: tuple[int, int]) -> str:
     """Directed pair a -> b (original (site, sub) labels)."""
     key, forward = pair_key(system, a, b)
     return f"{key}|{'fwd' if forward else 'rev'}"
 
 
-def run_sites(labels: Sequence[Tuple[int, int]]) -> List[Tuple[int, List[int]]]:
+def run_sites(labels: Sequence[tuple[int, int]]) -> list[tuple[int, list[int]]]:
     """(original site, nodes) in node order, the order of the output's per-site transitions."""
-    out: List[Tuple[int, List[int]]] = []
+    out: list[tuple[int, list[int]]] = []
     for n, (site, _) in enumerate(labels):
         if not out or out[-1][0] != site:
             out.append((site, []))
@@ -112,13 +113,13 @@ def run_sites(labels: Sequence[Tuple[int, int]]) -> List[Tuple[int, List[int]]]:
     return out
 
 
-def _site_transitions(saved_data: Dict) -> List[float]:
+def _site_transitions(saved_data: dict) -> list[float]:
     tr = saved_data.get('transitions') or []
     return [float(v) for v in (tr.values() if isinstance(tr, dict) else tr)]
 
 
-def flagged_sites(saved_data: Dict, labels: Sequence[Tuple[int, int]], cfg: Dict,
-                  block_offset: int = 2) -> List[Dict]:
+def flagged_sites(saved_data: dict, labels: Sequence[tuple[int, int]], cfg: dict,
+                  block_offset: int = 2) -> list[dict]:
     """Sites of a group run whose end terms hold an endpoint off.
 
     Returns [{'kind': 'endpoint' | 'site', 'site', 'nodes', 'edges': {(i, j):
@@ -129,7 +130,7 @@ def flagged_sites(saved_data: Dict, labels: Sequence[Tuple[int, int]], cfg: Dict
     pops = [float(p) for p in (saved_data.get('populations') or [])]
     trans = _site_transitions(saved_data)
     sites = run_sites(labels)
-    out: Dict[int, Dict] = {}
+    out: dict[int, dict] = {}
     for idx, (site, nodes) in enumerate(sites):
         if len(nodes) < int(cfg['site_min_subs']) or idx >= len(trans):
             continue
@@ -155,8 +156,8 @@ def flagged_sites(saved_data: Dict, labels: Sequence[Tuple[int, int]], cfg: Dict
     return list(out.values())
 
 
-def _trapped_target(saved_data: Dict, nodes: Sequence[int], targets: Sequence[int], cfg: Dict,
-                    block_offset: int = 2) -> Optional[int]:
+def _trapped_target(saved_data: dict, nodes: Sequence[int], targets: Sequence[int], cfg: dict,
+                    block_offset: int = 2) -> int | None:
     """The node among ``targets`` (substituents whose partners' terms on
     them were shrunk) now trapped at its own endpoint: it dominates the site
     at lambda >= 0.99 in at least guard_at_min of those frames while a site
@@ -171,14 +172,14 @@ def _trapped_target(saved_data: Dict, nodes: Sequence[int], targets: Sequence[in
     return None
 
 
-def _lowest_ratio(pairs: Dict, system: str, labels, edges, k: int) -> float:
+def _lowest_ratio(pairs: dict, system: str, labels, edges, k: int) -> float:
     """Lowest ratio (k 0: x, 1: s) of a flagged site's pairs (1 if none stored)."""
     vals = [ratios(pairs[e])[k] for e in (edge_id(system, labels[i], labels[j]) for i, j in edges)
             if e in pairs]
     return min(vals, default=1.0)
 
 
-def _m(mat, r, c) -> Optional[float]:
+def _m(mat, r, c) -> float | None:
     try:
         v = float(mat[r][c])
     except (IndexError, TypeError, ValueError):
@@ -186,9 +187,9 @@ def _m(mat, r, c) -> Optional[float]:
     return v if math.isfinite(v) else None
 
 
-def update_group(state: Dict, system: str, combo_name: str, saved_data: Dict,
-                 labels: Sequence[Tuple[int, int]], applied: Dict, cfg: Dict,
-                 epoch: int, run: str) -> Dict:
+def update_group(state: dict, system: str, combo_name: str, saved_data: dict,
+                 labels: Sequence[tuple[int, int]], applied: dict, cfg: dict,
+                 epoch: int, run: str) -> dict:
     """Record one group run: step the flagged sites' pairs, or guard back a
     corrected site that overshot. ``applied``: the run's own x/s matrices
     (``read_applied_biases``), the base for pairs seen for the first time.
@@ -247,7 +248,7 @@ def update_group(state: Dict, system: str, combo_name: str, saved_data: Dict,
                     p = pairs.get(edge_id(system, labels[i], labels[j]))
                     if p is not None:
                         out['edges'][(i, j)] = _vals(p)
-    for idx, (site, nodes) in enumerate(run_sites(labels)):
+    for _idx, (site, nodes) in enumerate(run_sites(labels)):
         if site in flagged_site_ids:
             continue
         ids = [(i, j, edge_id(system, labels[i], labels[j]))
@@ -258,7 +259,7 @@ def update_group(state: Dict, system: str, combo_name: str, saved_data: Dict,
         v = _trapped_target(saved_data, nodes, sorted({j for _, j, _ in corrected}), cfg)
         if v is None:
             continue
-        for i, j, e in corrected:
+        for i, j, _e in corrected:
             if j != v:
                 continue
             _, p = _pair(i, j)
@@ -284,9 +285,9 @@ def update_group(state: Dict, system: str, combo_name: str, saved_data: Dict,
     return out
 
 
-def apply_group_values(actions: torch.Tensor, state: Optional[Dict], system: str, combo_name: str,
-                       labels: Optional[Sequence[Tuple[int, int]]],
-                       edge_index: torch.Tensor) -> Tuple[torch.Tensor, int]:
+def apply_group_values(actions: torch.Tensor, state: dict | None, system: str, combo_name: str,
+                       labels: Sequence[tuple[int, int]] | None,
+                       edge_index: torch.Tensor) -> tuple[torch.Tensor, int]:
     """Set each corrected pair's x / s (columns skew / end) to base_x r_x /
     base_s r_s, on a copy. Groups without corrections (and pair combos) are
     unchanged."""
@@ -309,8 +310,8 @@ def apply_group_values(actions: torch.Tensor, state: Optional[Dict], system: str
     return out, n
 
 
-def correction_targets(edge_index: torch.Tensor, result: Dict, cfg: Dict
-                       ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+def correction_targets(edge_index: torch.Tensor, result: dict, cfg: dict
+                       ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """For ``update_group``'s result: ([E, 4] targets, [E, 4] var, [E] mask of
     edges at a flagged or guarded site). Masked edges get their pair's
     corrected x / s as targets (sd max(target_sd_frac x |value|,
@@ -336,7 +337,7 @@ def correction_targets(edge_index: torch.Tensor, result: Dict, cfg: Dict
     return t, v, mask
 
 
-def run_record(state: Optional[Dict], system: str, combo_name: str, run: str) -> Optional[Dict]:
+def run_record(state: dict | None, system: str, combo_name: str, run: str) -> dict | None:
     """The history record ``update_group`` wrote for this run, if any."""
     entry = ((state or {}).get(GROUP_KEY) or {}).get(group_id(system, combo_name)) or {}
     name = Path(str(run)).name

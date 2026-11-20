@@ -72,7 +72,6 @@ import warnings
 from glob import glob
 from pathlib import Path
 from shutil import copy2, make_archive
-from typing import Dict, List, Optional, Tuple
 
 from mllf.slurm import job_script
 
@@ -83,7 +82,7 @@ log = logging.getLogger(__name__)
 SITE_SUB_RE = re.compile(r"site(\d+)_sub(\d+)_([A-Za-z0-9_-]+)\.([A-Za-z0-9]+)$", re.IGNORECASE)
 
 
-def find_site_sub_files(input_dir: Path) -> Dict[int, Dict[int, Dict[Tuple[str, str], Path]]]:
+def find_site_sub_files(input_dir: Path) -> dict[int, dict[int, dict[tuple[str, str], Path]]]:
     """Scan input_dir and prep subdirectory for site/sub files.
 
     Only files matching the pattern `site{site}_sub{sub}_{label}.{ext}` are considered.
@@ -96,7 +95,7 @@ def find_site_sub_files(input_dir: Path) -> Dict[int, Dict[int, Dict[Tuple[str, 
     Returns:
         Nested dict mapping site ID -> sub ID -> (label, ext) -> file path.
     """
-    found: Dict[int, Dict[int, Dict[str, Path]]] = {}
+    found: dict[int, dict[int, dict[str, Path]]] = {}
 
     # Search in both the input_dir and input_dir/prep
     search_dirs = [input_dir]
@@ -124,8 +123,8 @@ def find_site_sub_files(input_dir: Path) -> Dict[int, Dict[int, Dict[Tuple[str, 
     return found
 
 
-def all_site_sub_combinations(found: Dict[int, Dict[int, Dict[str, Path]]],
-                              max_subs_per_site: int = 10) -> List[Tuple[List[int], List[int]]]:
+def all_site_sub_combinations(found: dict[int, dict[int, dict[str, Path]]],
+                              max_subs_per_site: int = 10) -> list[tuple[list[int], list[int]]]:
     """Generate all within-site and cross-site ordered combinations.
 
     For each site independently, enumerate all subsets of substituents of size >= 2
@@ -177,7 +176,7 @@ def all_site_sub_combinations(found: Dict[int, Dict[int, Dict[str, Path]]],
             warnings.warn(f"Site {site} has {len(sorted_subs)} substituents. Individual "
                           f"combinations will be limited to at most {max_subs_per_site} "
                           "substituents per site. To include larger combinations, "
-                          "increase max_subs_per_site parameter.", UserWarning)
+                          "increase max_subs_per_site parameter.", UserWarning, stacklevel=2)
 
     if not sites_with_enough_subs:
         return combos
@@ -243,8 +242,8 @@ def all_site_sub_combinations(found: Dict[int, Dict[int, Dict[str, Path]]],
     return combos
 
 
-def make_combo_dir_name(counter: int, sites: List[int], subs: List[int],
-                        subs_per_site_counts: Optional[Tuple[int, ...]] = None) -> str:
+def make_combo_dir_name(counter: int, sites: list[int], subs: list[int],
+                        subs_per_site_counts: tuple[int, ...] | None = None) -> str:
     """Generate a directory name for a combination.
 
     Args:
@@ -337,7 +336,7 @@ def renumber_pres_tokens(content: str, old_site: int, old_sub: int,
 
 
 def list_possible_combinations(input_dir: Path, out_dir: Path,
-                               max_subs_per_site: int = 10) -> List[Dict]:
+                               max_subs_per_site: int = 10) -> list[dict]:
     """List all possible combinations without creating directories.
 
     Args:
@@ -563,9 +562,17 @@ def augment_core_with_excluded_sub1(
     core_pdb_path.write_text('\n'.join(final_pdb_lines))
 
 
-def create_single_combination_dir(input_dir: Path, out_dir: Path, combo_info: Dict,
-                                  include_patterns: List[str] | None = None,
-                                  verbose: bool = True, slurm: Dict | None = None) -> Path:
+# Prep files not copied into a combination. Minimized structures are only
+# valid for the full substituent set and would give incorrect starting
+# coordinates for a partial-substituent combination. Their absence sets
+# minimizeflag=True in msld_flat.py so the combo minimises its own fresh
+# coordinates.
+_SKIP_PREP_FILES = {'minimized.crd', 'minimized.pdb', 'minimized.psf'}
+
+
+def create_single_combination_dir(input_dir: Path, out_dir: Path, combo_info: dict,
+                                  include_patterns: list[str] | None = None,
+                                  verbose: bool = True, slurm: dict | None = None) -> Path:
     """Create a single combination directory with renamed files and support files.
 
     Args:
@@ -651,12 +658,7 @@ def create_single_combination_dir(input_dir: Path, out_dir: Path, combo_info: Di
                     'new_sub': new_sub_idx,
                 })
 
-    # Copy support files from prep directory.
-    # Minimized-structure files are excluded: they are only valid for the full
-    # substituent set and would give incorrect starting coordinates for a
-    # partial-substituent combination.  Their absence sets minimizeflag=True in
-    # msld_flat.py so the combo minimises its own fresh coordinates.
-    _SKIP_PREP_FILES = {'minimized.crd', 'minimized.pdb', 'minimized.psf'}
+    # Copy support files from prep directory (all but _SKIP_PREP_FILES).
     if prep_in.exists():
         for item in prep_in.iterdir():
             if item.is_dir():
@@ -751,9 +753,9 @@ info['temp'] = 298.15
 
 
 def create_combination_dirs(input_dir: Path, out_dir: Path, dry_run: bool = False,
-                            include_patterns: List[str] | None = None,
+                            include_patterns: list[str] | None = None,
                             max_subs_per_site: int = 10,
-                            slurm: Dict | None = None) -> List[Path]:
+                            slurm: dict | None = None) -> list[Path]:
     """Create combination directories with renamed files and support files.
 
     For each valid combination:
@@ -805,7 +807,7 @@ def create_combination_dirs(input_dir: Path, out_dir: Path, dry_run: bool = Fals
     found = eligible
 
     combos = all_site_sub_combinations(found, max_subs_per_site=max_subs_per_site)
-    created_dirs: List[Path] = []
+    created_dirs: list[Path] = []
     cnt = 1
     out_dir.mkdir(parents=True, exist_ok=True)
     for combo_data in combos:
@@ -929,7 +931,9 @@ def create_combination_dirs(input_dir: Path, out_dir: Path, dry_run: bool = Fals
                                     old_token = f"p{site}_{chosen_sub}"
                                     new_token = f"p{renumbered_site}_{new_index}"
 
-                                    def _replace_pres_line(m: re.Match) -> str:
+                                    def _replace_pres_line(m: re.Match,
+                                                           old_token=old_token,
+                                                           new_token=new_token) -> str:
                                         line = m.group(0)
                                         if old_token in line:
                                             return line.replace(old_token, new_token)
@@ -939,8 +943,8 @@ def create_combination_dirs(input_dir: Path, out_dir: Path, dry_run: bool = Fals
                                         r"(?m)^PRES.*$", _replace_pres_line, txt, count=1)
                                     if nsub:
                                         dest_in_prep.write_text(new_txt)
-                                except Exception:
-                                    pass
+                                except OSError as err:
+                                    log.warning(f"PRES token not renamed in {dest_in_prep}: {err}")
 
                             mapping.append({
                                 'site': site,

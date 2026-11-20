@@ -23,6 +23,7 @@ RUN_KEYS = ('combo', 'prep', 'script', 'variables', 'name', 'replicas', 'ns', 'e
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the ``mllf production`` arguments to ``parser``."""
     sub = parser.add_subparsers(dest='action', metavar='ACTION', required=True)
     p = sub.add_parser('run', help='set up and submit the replicas, then their analysis',
                        description='Set up one directory per replica and submit each; replicas '
@@ -66,6 +67,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
+    """Run ``mllf production`` with the parsed ``args``."""
     import yaml
 
     from mllf.cli.common import UsageError

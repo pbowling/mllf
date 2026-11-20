@@ -13,6 +13,7 @@ repos:
     rev: 7.3.0
     hooks:
       - id: flake8
+        additional_dependencies: [flake8-bugbear, flake8-docstrings, pep8-naming]
         # files are passed explicitly, which bypasses .flake8's exclude
         exclude: ^(tests/samples|examples|docs)/|^src/mllf/analysis/style\.py$
   - repo: https://github.com/pre-commit/pre-commit-hooks

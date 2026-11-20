@@ -11,7 +11,6 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional
 
 import numpy as np
 import torch
@@ -109,8 +108,8 @@ def track_representation_choice(
 def _select_structure_type_for_run(
     run_idx: int,
     strategy: str,
-    system_name: Optional[str] = None,
-    skip_patterns: Optional[List[str]] = None,
+    system_name: str | None = None,
+    skip_patterns: list[str] | None = None,
     seed: int = 42
 ) -> str:
     """Determine which structure type to use for a given run.
@@ -161,7 +160,7 @@ def _select_structure_type_for_run(
 
 # Uni-Mol embedding computation for pretraining
 
-def _node_master_sub(site_info: Dict, site_id: int, sub_id: int) -> str:
+def _node_master_sub(site_info: dict, site_id: int, sub_id: int) -> str:
     """Master substituent ('site1_sub12') whose fragment PDB a graph node uses.
 
     graph_info keys nodes by bias position ('sub' = position in its site),
@@ -181,13 +180,13 @@ def compute_unimol_embeddings_and_edges(
     run_dir: Path,
     graph_info_path: Path,
     structure_type: str = 'minimized',
-    unrelaxed_system_mappings: Optional[Dict[str, Path]] = None,
-    custom_search_paths: Optional[Dict[str, List[str]]] = None,
-    cache_dir: Optional[Path] = None,
+    unrelaxed_system_mappings: dict[str, Path] | None = None,
+    custom_search_paths: dict[str, list[str]] | None = None,
+    cache_dir: Path | None = None,
     run_idx: int = 0,
     env_cutoff: float = 8.0,
     use_environment_difference: bool = True,
-    consensus_dict: Optional[Dict[str, Dict[str, Optional[set]]]] = None,
+    consensus_dict: dict[str, dict[str, set | None]] | None = None,
     env_input: str = 'dual',
     ligand_other_sites: bool = False,
     ligand_minimized: bool = False,
@@ -276,7 +275,7 @@ def compute_unimol_embeddings_and_edges(
         # Reconstruct from sites structure: count subs per site
         # Sites can be keyed as "site1_sub1" or as "1" with "subs" list
         site_sub_counts = defaultdict(int)
-        for site_key, site_info in sites.items():
+        for _site_key, site_info in sites.items():
             site_id = site_info.get("site")
             if site_id is not None:
                 site_sub_counts[site_id] += 1
@@ -291,13 +290,13 @@ def compute_unimol_embeddings_and_edges(
     # Iterate through sites and map each (site, sub) to its position
     sub_to_global_idx = {}
     global_idx = 0
-    for site_id in sorted(set(site_info["site"] for site_info in sites.values())):
+    for site_id in sorted({site_info["site"] for site_info in sites.values()}):
         subs_for_site = sorted([
             site_info["sub"]
             for site_info in sites.values()
             if site_info["site"] == site_id
         ])
-        for local_idx, sub_id in enumerate(subs_for_site):
+        for _local_idx, sub_id in enumerate(subs_for_site):
             sub_to_global_idx[(site_id, sub_id)] = global_idx
             global_idx += 1
 
@@ -354,7 +353,7 @@ def compute_unimol_embeddings_and_edges(
     # Compute embedding for each substituent with environment context
     prep_dir_str = str(prep_dir)  # Key for consensus lookup
 
-    for site_key, site_info in sites.items():
+    for _site_key, site_info in sites.items():
         site_id = site_info.get("site")
         sub_id = site_info.get("sub")
 
@@ -491,7 +490,8 @@ def extract_targets_from_variables(run_dir, nsubs_per_site: list, pairs: list):
             # One row per edge with all 4 bias types (matches UnimolPolicy output)
             targets.append([linear, quadratic, skew, end])
         return targets
-    except Exception:
+    except Exception as err:
+        log.debug(f"No bias targets from {run_dir}: {err}")
         return None
 
 
@@ -505,10 +505,10 @@ SYSTEMS_FILE = 'pretraining_systems.json'
 @dataclass
 class RunInputs:
     """What behavior cloning trains on, per run (indexed like ``runs``)."""
-    graph_cache: List            # (embeddings [N, D], edge_index [2, E], targets [E][4]) or None
+    graph_cache: list            # (embeddings [N, D], edge_index [2, E], targets [E][4]) or None
     n_ok: int                    # runs with inputs
-    nsubs_by_system: Dict[str, List[int]]   # prep dir -> substituents per site
-    consensus: Dict              # prep dir -> site name -> consensus atoms (or None)
+    nsubs_by_system: dict[str, list[int]]   # prep dir -> substituents per site
+    consensus: dict              # prep dir -> site name -> consensus atoms (or None)
 
 
 def _system_label(prep_dir: Path) -> str:
@@ -517,9 +517,9 @@ def _system_label(prep_dir: Path) -> str:
     return prep_dir.parent.parent.name if is_combo_dir_name(name) else name
 
 
-def _site_fragments(prep_dir: Path) -> Dict[str, List[Path]]:
+def _site_fragments(prep_dir: Path) -> dict[str, list[Path]]:
     """site name -> fragment PDBs, in the prep dir and its comb_* subdirectories."""
-    site_to_subs: Dict[str, List[Path]] = {}
+    site_to_subs: dict[str, list[Path]] = {}
     combo_dirs = sorted(d for d in prep_dir.iterdir() if d.is_dir() and is_combo_dir_name(d.name))
     for folder in [prep_dir] + combo_dirs:
         for sub_pdb in sorted(folder.glob('site*_sub*_frag.pdb')):
@@ -530,7 +530,7 @@ def _site_fragments(prep_dir: Path) -> Dict[str, List[Path]]:
     return site_to_subs
 
 
-def _core_pdb(prep_dir: Path) -> Optional[str]:
+def _core_pdb(prep_dir: Path) -> str | None:
     if (prep_dir / 'core.pdb').exists():
         return str(prep_dir / 'core.pdb')
     for comb_dir in sorted(d for d in prep_dir.iterdir()
@@ -540,13 +540,13 @@ def _core_pdb(prep_dir: Path) -> Optional[str]:
     return None
 
 
-def build_environment_consensus(systems: List[str], unimol: UnimolSettings,
-                                output_dir: Path) -> Dict:
+def build_environment_consensus(systems: list[str], unimol: UnimolSettings,
+                                output_dir: Path) -> dict:
     """consensus[prep_dir][site name]: the environment atoms shared by every
     substituent of that site (None for vacuum systems or on failure); saved
     to environment_consensus.json."""
     log.debug("\nBuilding environment consensus atoms per system/site...")
-    consensus_dict: Dict = {}
+    consensus_dict: dict = {}
     for prep_dir_str in sorted(systems):
         prep_dir = Path(prep_dir_str)
         if not prep_dir.is_dir():
@@ -593,7 +593,7 @@ def build_environment_consensus(systems: List[str], unimol: UnimolSettings,
     return consensus_dict
 
 
-def _nsubs_from_graph_info(gi_path: Path) -> List[int]:
+def _nsubs_from_graph_info(gi_path: Path) -> list[int]:
     """Substituents per site (older runs only list their sites: count them,
     as compute_unimol_embeddings_and_edges does)."""
     with open(gi_path) as f:
@@ -607,11 +607,11 @@ def _nsubs_from_graph_info(gi_path: Path) -> List[int]:
     return nsubs_per_site
 
 
-def _prep_dir(run: Dict) -> Path:
+def _prep_dir(run: dict) -> Path:
     return Path(run["run_dir"]).parent / "prep"
 
 
-def build_run_inputs(runs: List[Dict], unimol: UnimolSettings, output_dir: Path) -> RunInputs:
+def build_run_inputs(runs: list[dict], unimol: UnimolSettings, output_dir: Path) -> RunInputs:
     """Embeddings, edges and targets for every run.
 
     All runs of a system (prep directory) share substituent coordinates, so
@@ -628,7 +628,7 @@ def build_run_inputs(runs: List[Dict], unimol: UnimolSettings, output_dir: Path)
     # Persistent on-disk embedding cache: survives separate submissions, so a
     # rerun skips systems it already embedded (system_graph_cache below is
     # in-memory, for this process only).
-    embed_cache_dir: Optional[Path] = None
+    embed_cache_dir: Path | None = None
     if unimol.cache_embeddings:
         embed_cache_dir = (Path(unimol.cache_dir) if unimol.cache_dir
                            else Path(output_dir) / 'embeddings_cache')
@@ -645,7 +645,7 @@ def build_run_inputs(runs: List[Dict], unimol: UnimolSettings, output_dir: Path)
     else:
         log.info(f"Grouping {len(runs)} runs by system and building per-system graphs...")
 
-    system_to_runs: Dict[str, List[int]] = {}
+    system_to_runs: dict[str, list[int]] = {}
     for run_idx, run in enumerate(runs):
         system_to_runs.setdefault(str(_prep_dir(run)), []).append(run_idx)
     log.debug(f"Found {len(system_to_runs)} unique systems")
@@ -654,7 +654,7 @@ def build_run_inputs(runs: List[Dict], unimol: UnimolSettings, output_dir: Path)
     (Path(output_dir) / SYSTEMS_FILE).write_text(json.dumps(
         {'prep_dirs': sorted(system_to_runs)}, indent=1))
 
-    consensus_dict: Dict = {}
+    consensus_dict: dict = {}
     if unimol.env_input == 'dual' and unimol.use_environment_consensus:
         # only the environment embedding reads the per-site environment atoms
         consensus_dict = build_environment_consensus(list(system_to_runs), unimol, output_dir)
@@ -699,8 +699,8 @@ def build_run_inputs(runs: List[Dict], unimol: UnimolSettings, output_dir: Path)
                 gi_path = Path(runs[run_indices[0]]["run_dir"]) / "graph_info.json"
                 if gi_path.exists():
                     nsubs_by_system[prep_dir_str] = _nsubs_from_graph_info(gi_path)
-            except Exception:
-                pass
+            except Exception as err:
+                log.debug(f"No nsubs for {prep_dir_str}: {err}")
 
     graph_cache = [None] * len(runs)
     n_ok = n_fail = 0
@@ -766,8 +766,8 @@ def build_run_inputs(runs: List[Dict], unimol: UnimolSettings, output_dir: Path)
     return RunInputs(graph_cache, n_ok, nsubs_by_system, consensus_dict)
 
 
-def build_pairwise_weights(runs: List[Dict], nsubs_by_system: Dict[str, List[int]],
-                           data_hygiene: bool) -> List:
+def build_pairwise_weights(runs: list[dict], nsubs_by_system: dict[str, list[int]],
+                           data_hygiene: bool) -> list:
     """Per-run edge confidence weights (population balance, DDG reliability):
     [E] per run, or [E][4] under data hygiene with a bias type's weight zeroed
     where the run didn't measure what sets that target. None where unavailable."""
@@ -793,7 +793,8 @@ def build_pairwise_weights(runs: List[Dict], nsubs_by_system: Dict[str, List[int
                 if weights is not None:
                     weights_cache[run_idx] = weights
                     n_weights_ok += 1
-        except Exception:
+        except Exception as err:
+            log.debug(f"No pairwise weights for run {run_idx}: {err}")
             pass   # this run gets no pairwise weighting
         if (run_idx + 1) % 100 == 0 or (run_idx + 1) == len(runs):
             log.debug(f"  {run_idx + 1}/{len(runs)} runs ({n_weights_ok} with pairwise "

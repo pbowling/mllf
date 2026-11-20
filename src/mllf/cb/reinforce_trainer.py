@@ -8,7 +8,6 @@ shared model (``bandit.algorithm`` / ``bandit.shared_update``). Behavioral
 cloning toward saved actions replaces the simulations in ``bc_mode``.
 """
 from pathlib import Path
-from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -22,9 +21,9 @@ from mllf.cb.epoch_updates import (
 )
 
 
-def train_epoch(policy, rl_optimizer, combos: List[str], combo_system_map: Dict[str, Dict],
-                epoch: int, config: Dict, device: str = 'cpu',
-                options: Optional[EpochOptions] = None, **kwargs) -> Dict:
+def train_epoch(policy, rl_optimizer, combos: list[str], combo_system_map: dict[str, dict],
+                epoch: int, config: dict, device: str = 'cpu',
+                options: EpochOptions | None = None, **kwargs) -> dict:
     """Run one training (or, with ``update_policy=False``, validation) epoch
     over ``combos`` from every system.
 
@@ -81,7 +80,7 @@ def train_epoch(policy, rl_optimizer, combos: List[str], combo_system_map: Dict[
     }
 
 
-def append_summary(summary_path: Optional[Path], text: str) -> None:
+def append_summary(summary_path: Path | None, text: str) -> None:
     """Append a line (or block) to the small per-epoch summary log
     (``epoch_summary.log``), which stays easy to skim where the job's stdout
     grows to hundreds of MB. No-op if summary_path is None or the write fails.
@@ -91,11 +90,11 @@ def append_summary(summary_path: Optional[Path], text: str) -> None:
     try:
         with open(summary_path, 'a') as f:
             f.write(text + '\n')
-    except Exception:
+    except OSError:
         pass
 
 
-def format_pair_success(ps: Dict[str, int], label: str) -> Optional[str]:
+def format_pair_success(ps: dict[str, int], label: str) -> str | None:
     """Format a compute_pair_success_stats() dict as one summary line, or
     None if there are no pairs to report (e.g. run_sims=False)."""
     total = ps.get('total', 0)
