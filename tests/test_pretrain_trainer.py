@@ -124,3 +124,41 @@ def test_each_head_keeps_its_best_epoch_and_training_stops_when_none_improve(
                              torch.optim.Adam(_policy().parameters()), T_max=100),
                          tmp_path, 'cpu')
     assert resumed.best_head_epoch == [2, 5, 1, 3] and resumed.epochs_without_improvement == 3
+
+
+@pytest.mark.filterwarnings('ignore:Detected call of:UserWarning')
+def test_by_default_each_head_selects_on_its_training_loss(tmp_path, monkeypatch):
+    # no validation split (the default): every run trains and each head's best
+    # epoch is the one with its lowest training loss
+    script = {1: [5, 5, 1, 5], 2: [1, 5, 2, 5], 3: [2, 4, 2, 1]}
+    state = {'epoch': 0, 'n_train': None}
+
+    def fake_epoch(policy, optimizer, runs, reward_config, device, groups=None, train=True,
+                   **kw):
+        assert train, "no validation pass without a split"
+        state['epoch'] += 1
+        state['n_train'] = len(groups)
+        with torch.no_grad():
+            for p in policy.parameters():
+                p.fill_(float(state['epoch']))
+        losses = [float(v) for v in script.get(state['epoch'], [9, 9, 9, 9])]
+        return {'loss': sum(losses), 'num_runs': len(groups), 'num_updates': len(groups),
+                'head_loss': losses}
+
+    monkeypatch.setattr(tr, 'pretrain_epoch', fake_epoch)
+    pol = _policy()
+    runs = _runs(10)
+    inputs = RunInputs(graph_cache=[_graph(i) for i in range(10)], n_ok=10,
+                       nsubs_by_system={}, consensus=None)
+    opts = PretrainOptions(epochs=100, patience=2)
+    assert opts.val_fraction == 0
+    opt = torch.optim.Adam(pol.parameters(), lr=1e-3)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=100)
+    progress = tr._Progress()
+    tr._train_epochs(pol, opt, sched, runs, inputs, None, None, False,
+                     UnimolSettings.from_config({}), opts, {}, tmp_path, torch.device('cpu'),
+                     progress, val_idx=tr.split_validation(runs, opts.val_fraction))
+    assert state['n_train'] == 10
+    assert progress.best_head_epoch == [2, 3, 1, 3] and progress.last_epoch == 5
+    best = torch.load(tmp_path / 'best_policy.pt', weights_only=False)
+    assert best['selected_on'] == 'training'

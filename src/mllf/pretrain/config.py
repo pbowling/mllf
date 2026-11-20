@@ -28,10 +28,11 @@ class PretrainOptions:
     Training:
         epochs: the most epochs; learning_rate (cosine annealed to lr/100 over
             them), device (None: auto).
-        val_fraction / val_seed: hold out every run of this fraction of the
-            combo directories (seeded) as a validation set. Each bias head keeps
-            the weights of its epoch with the lowest validation loss
-            (training loss without a split), and best_policy.pt joins them.
+        val_fraction / val_seed: each bias head keeps the weights of its epoch
+            with the lowest training loss (its loss averaged over the training
+            runs), and best_policy.pt joins them. A fraction > 0 holds out every
+            run of that fraction of the combo directories (seeded) and selects
+            on their loss instead (default 0: no hold-out).
         patience: stop after this many epochs in which no head improved.
         reward_weighted: weight each run's loss by its (clamped) reward.
         awr_temperature: beta in exp(r / beta).
@@ -58,7 +59,7 @@ class PretrainOptions:
     max_runs_per_combo: Optional[int] = None
     cap_exempt_ns: Optional[float] = 5.0
     patience: int = 10
-    val_fraction: float = 0.05
+    val_fraction: float = 0.0
     val_seed: int = 0
     reward_weighted: bool = False
     awr_temperature: float = 0.5

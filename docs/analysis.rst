@@ -25,7 +25,7 @@ Pretrained Model
 
 .. code-block:: bash
 
-   mllf analyze pretrain models/pretraining_Nov02b      # writes models/.../analysis
+   mllf analyze pretrain models/pretraining_model     # writes models/.../analysis
 
 The model predicts the runs of its own ``pretraining_manifest.json``, embedded exactly
 as pretraining embedded them (the unimol settings of its ``pretrain_metadata.json``). A
@@ -73,8 +73,8 @@ Online Training
 
 .. code-block:: bash
 
-   mllf analyze online online_1.yaml                    # writes <output.base_dir>/analysis
-   mllf analyze online online_1.yaml --pretraining-root ../pretraining
+   mllf analyze online online_workflow.yaml                    # writes <output.base_dir>/analysis
+   mllf analyze online online_workflow.yaml --pretraining-root ../pretraining
 
 The run is read from what training wrote to ``output.base_dir`` (``epoch_summary.log``,
 ``cost_ledger.json``, ``system_stages.json``, ``validation_combos.json`` and each run's
@@ -83,15 +83,7 @@ systems come from the pretraining datasets (``--pretraining-root``, by default t
 config's ``alf_root``; ``none`` leaves ALF out). Reading them takes minutes, so they are
 cached once per pretraining root in ``~/.cache/mllf`` and shared by every analysis.
 
-Runs are judged by online training's tests. A pair run succeeds with both substituents
-sampled, a minority fraction of at least 0.2 and at least 10 crossings, or the stage's
-short-run test (``explore_min_transitions`` / ``explore_min_fraction``) for runs under
-0.5 ns. A group run passes the stage's group test, which is the end-state test when the
-stage sets ``advance.production`` (every substituent at least ``min_end_fraction`` of the
-frames at its endpoint and ``min_visits_per_ns`` entries per ns, in one run) and the
-balance test (``advance.min_population_ratio`` / ``min_site_transitions``) otherwise.
-ALF's runs are judged by the same test, the end-state test from each run's
-``simulation_results.json``.
+Runs are judged by online training's tests for convergence.
 ``--group-test balance`` judges every group run, ours and ALF's, by the less strict
 balance test instead (``--balance-test RATIO TRANSITIONS``, default 0.5 and 10), with
 convergence recomputed from those outcomes, and writes to ``<run dir>/analysis_balance``.

@@ -538,8 +538,9 @@ def _train_epochs(policy, optimizer, scheduler, runs, inputs: RunInputs, weights
               unimol_config=unimol.epoch_config(), consensus_dict=inputs.consensus,
               pair_advantage_cache=advantages, system_emphasis=opts.system_emphasis,
               data_hygiene=opts.data_hygiene)
-    log.info(f"\nTraining on {len(groups)} runs; validation on {len(val_groups)} runs "
-             f"({opts.val_fraction:.0%} of combo directories). Each head keeps its epoch with "
+    split = (f"; validation on {len(val_groups)} runs ({opts.val_fraction:.0%} of combo "
+             f"directories)" if val_groups else "")
+    log.info(f"\nTraining on {len(groups)} runs{split}. Each head keeps its epoch with "
              f"the lowest {on} loss; training stops after {opts.patience} epochs in which no "
              f"head improves (at most {opts.epochs} epochs).")
     cols = '  '.join(f'{h:>9s}' for h in HEADS)

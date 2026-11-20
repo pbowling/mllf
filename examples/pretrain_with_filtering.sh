@@ -31,7 +31,7 @@
 #                        improved for this many epochs (5)
 #   LEARNING_RATE        cosine annealed to 1/100 of it (0.0001)
 #   VAL_FRACTION         combo directories held out to choose each head's best
-#                        epoch (0.05)
+#                        epoch (0: each head's best training loss)
 #   STRATIFIED_FRACTION  keep every positive-reward run and up to this share of
 #                        the best negative-reward bucket (0.90)
 #   MAX_RUNS_PER_COMBO   runs kept per combo after that filter (15)
@@ -57,7 +57,7 @@ OUTPUT_DIR="${OUTPUT_DIR:-models/pretraining}"
 EPOCHS="${EPOCHS:-100}"
 PATIENCE="${PATIENCE:-5}"
 LEARNING_RATE="${LEARNING_RATE:-0.0001}"
-VAL_FRACTION="${VAL_FRACTION:-0.05}"
+VAL_FRACTION="${VAL_FRACTION:-0}"
 STRATIFIED_FRACTION="${STRATIFIED_FRACTION:-0.90}"
 MAX_RUNS_PER_COMBO="${MAX_RUNS_PER_COMBO:-15}"
 AWR_TEMPERATURE="${AWR_TEMPERATURE:-0.5}"

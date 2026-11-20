@@ -138,12 +138,12 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--val-fraction",
         type=float,
-        default=0.05,
+        default=0.0,
         metavar="F",
-        help="Hold out every run of this fraction of the combo directories (seeded, "
-             "--val-seed) for validation (default: 0.05). Each bias head keeps the weights of "
-             "its epoch with the lowest validation loss, and best_policy.pt joins them; 0 "
-             "selects on the training loss.",
+        help="Each bias head keeps the weights of its epoch with the lowest training loss, "
+             "and best_policy.pt joins them. F > 0 holds out every run of this fraction of "
+             "the combo directories (seeded, --val-seed) and selects on their loss instead "
+             "(default: 0, no hold-out).",
     )
     parser.add_argument(
         "--val-seed",
@@ -156,7 +156,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         type=int,
         default=10,
         help="Early stopping patience (default: 10): training stops once no bias head's "
-             "selection loss (validation, see --val-fraction) has improved for this many "
+             "selection loss (training, or validation with --val-fraction) has improved for "
+             "this many "
              "consecutive epochs.",
     )
     parser.add_argument(

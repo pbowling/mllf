@@ -40,27 +40,6 @@ existing datasets in place, keeping the original as ``graph_info.orig.json``:
    mllf collect --relabel-subs pretraining \
        [--datasets luis_bace_solvent ...] [--dry-run]
 
-Adding Online Runs
-~~~~~~~~~~~~~~~~~~
-
-Online runs can be collected so that a later model starts from what they learned:
-
-.. code-block:: bash
-
-   python training/collect_online_runs.py --simulations-dir training/simulations_online_1 \
-       --output-dir pretraining \
-       --exclude-combos-file checkpoints_online_1/validation_combos.json
-
-Only runs with more than ``--min-transitions`` total transitions (default 3) are
-collected. Each is named ``<run>__<tag>`` (``--tag``, by default the simulations
-directory name), so runs from different online trainings that share combo and run names
-do not overwrite each other, and its ``metadata.json`` records the source run, online run,
-epoch and ``collection_tag``. ``--exclude-combos-file`` skips the online run's held-out
-pairs, so a later test on the same held-out set still tests unseen pairs. To keep them
-anyway, collect them alone (``--only-combos-file``) into a directory that pretraining does
-not read. A model pretrained without the collected runs should not replay them online
-(``regression.replay_pretraining_only: true``, :doc:`cb_setup`).
-
 Running Pretraining
 -------------------
 

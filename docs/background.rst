@@ -66,11 +66,11 @@ omitted. Terms with :math:`s \ne t` couple sites and can matter for sampling
 Finding the Biases
 ------------------
 
-The biases are system-specific and must be found before production. Adaptive Landscape
-Flattening (ALF) does this iteratively :cite:`HayArmVil17, HayVilBro18`. Many short runs
-correct gross errors, typically tens to a few hundred. A smaller number of longer runs
-then refine the biases, often 10–20. Only after that do production runs, from
-nanoseconds to hundreds of nanoseconds, give the ΔΔG estimates. Each correction is
-computed from the previous run of the same system, so the cost is paid again for every
-system. ``mllf`` aims to reduce that cost by predicting the biases from a model trained
+The biases are system-specific and are assigned before production. Adaptive Landscape
+Flattening (ALF) does this iteratively over serveral different stages :cite:`HayArmVil17, HayVilBro18`. 
+In the first stage, many short runs correct gross errors, typically tens to a few hundred. 
+Then, a smaller number of longer runsare used to refine the biases,
+often 10–20. Only after that should replicate production runs be completed
+to yield the ΔΔG estimates. 
+``mllf`` aims to reduce that cost by predicting the biases from a model trained
 across systems and correcting them with fewer runs (:doc:`cb_setup`, :doc:`workflow`).
