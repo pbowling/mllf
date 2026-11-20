@@ -29,6 +29,7 @@ from mllf.cb.group_correction import apply_group_values, correction_config
 from mllf.cb.hindsight import (
     apply_pair_offsets,
     cap_quadratic,
+    clamp_bias_bounds,
     combo_node_labels,
     linear_edge_variance,
 )
@@ -338,6 +339,7 @@ class EpochRun:
             shifted, _ = apply_group_values(shifted, self.bandit_state, sys_name,
                                             Path(combo_path).name,
                                             labels, data.edge_index)
+        shifted = clamp_bias_bounds(shifted, self.stage_cfg(sys_name).get('bias_bounds'))
         # without b offsets the b fit weights every edge by the prior (model alone)
         lin_var = (linear_edge_variance(self.bandit_state if 'linear' in dims else None,
                                         sys_name, labels, data.edge_index,

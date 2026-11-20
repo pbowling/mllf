@@ -1106,6 +1106,28 @@ def cap_quadratic(actions: torch.Tensor, mean: torch.Tensor,
     return out, int((capped != c).sum())
 
 
+def clamp_bias_bounds(values: torch.Tensor, bounds: Optional[Dict],
+                      dims=BIAS_DIMS) -> torch.Tensor:
+    """Clamp each column of values (one per name in dims) to the stage's
+    bias_bounds {dim: [low, high]} (either side null: open), on a copy.
+    Applied to proposals and to the targets pair corrections record, so a
+    correction cannot grow past a bound and jump when a later stage lifts it.
+    No bounds -> unchanged."""
+    if not bounds:
+        return values
+    out = values.clone()
+    for col, name in enumerate(dims):
+        lo_hi = bounds.get(name)
+        if not lo_hi or col >= out.shape[1]:
+            continue
+        lo, hi = lo_hi
+        if lo is not None:
+            out[:, col] = torch.clamp(out[:, col], min=float(lo))
+        if hi is not None:
+            out[:, col] = torch.clamp(out[:, col], max=float(hi))
+    return out
+
+
 def linear_edge_variance(state: Optional[Dict], system: str,
                          labels: Optional[List[Tuple[int, int]]], edge_index: torch.Tensor,
                          prior_sd: Optional[Dict[str, float]] = None) -> Optional[torch.Tensor]:

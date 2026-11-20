@@ -52,7 +52,7 @@ from mllf.cb.workflow_utils import (
     select_combos_by_uncertainty,
 )
 from mllf.file_handling.archive import archive_config, archive_systems
-from mllf.file_handling.combo_sets import reversed_pair
+from mllf.file_handling.combo_sets import is_group_combo, reversed_pair
 from mllf.file_handling.manifests import build_combo_dir_lookup, ensure_combo_dir_exists
 from mllf.log import log_to_file
 
@@ -1390,7 +1390,8 @@ def _epoch_log_block(run: TrainingRun, plan: EpochPlan, stats: Dict, rec: EpochR
     runs = {'groups': 0, 'reference': 0, 'reversed': 0, 'other': 0}
     for c in plan.combos:
         sn = _combo_system(run, c)
-        if Path(c).name in _group_names(run, sn):
+        # is_group_combo too: a system whose stage just ended has no group set
+        if Path(c).name in _group_names(run, sn) or is_group_combo(c):
             runs['groups'] += 1
             continue
         want = set(plan.ref_keys.get(sn, ()))

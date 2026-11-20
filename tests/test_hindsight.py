@@ -13,6 +13,7 @@ from mllf.cb.hindsight import (
     OFFSET_KEY,
     apply_pair_offsets,
     cap_quadratic,
+    clamp_bias_bounds,
     combo_node_labels,
     hindsight_targets,
     linear_hindsight,
@@ -191,3 +192,18 @@ def test_cap_quadratic_keeps_c_near_the_model():
     assert torch.equal(out[:, others], actions[:, others])
     same, n0 = cap_quadratic(actions, mean, None)
     assert same is actions and n0 == 0
+
+
+def test_clamp_bias_bounds_limits_listed_columns_only():
+    values = torch.tensor([[50.0, -5.0, 20.0, -9.0], [-60.0, 100.0, -20.0, 9.0]])
+    out = clamp_bias_bounds(values, {'quadratic': [0.0, 40.0], 'skew': [-8.0, 8.0],
+                                     'end': [-3.0, 3.0]})
+    assert out.tolist() == [[50.0, 0.0, 8.0, -3.0], [-60.0, 40.0, -8.0, 3.0]]
+    assert values[0, 1] == -5.0                     # the input is left unchanged
+
+
+def test_clamp_bias_bounds_open_side_and_none():
+    values = torch.tensor([[0.0, -5.0, 0.0, 0.0], [0.0, 100.0, 0.0, 0.0]])
+    out = clamp_bias_bounds(values, {'quadratic': [0.0, None]})
+    assert out[:, 1].tolist() == [0.0, 100.0]
+    assert clamp_bias_bounds(values, None) is values

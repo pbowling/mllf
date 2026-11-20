@@ -25,6 +25,7 @@ from mllf.cb.hindsight import (
     SUCCESS_MIN_FRACTION,
     SUCCESS_MIN_TRANSITIONS,
     barrier_trapped_c_targets,
+    clamp_bias_bounds,
     combo_node_labels,
     grow_directional_b_steps,
     held_off_counts,
@@ -374,6 +375,8 @@ def _hindsight_targets_for_run(run: EpochRun, s: Dict, n: _HindsightCounts, comb
     )
     labels = combo_node_labels(combo_path_u) if run.use_offsets else None
     sys_name = run.sys_name(combo_path_u)
+    bounds = run.stage_cfg(sys_name).get('bias_bounds')
+    hs_t = clamp_bias_bounds(hs_t, bounds)
     # A run pinned at its start says the barrier, not b, held lambda: no b
     # target (shared or per-pair) and its b streak/bracket are left alone; it
     # steps c up. A stranded run (neither endpoint) steps c down.
@@ -432,6 +435,7 @@ def _hindsight_targets_for_run(run: EpochRun, s: Dict, n: _HindsightCounts, comb
                 pinned=pin_p, stranded=str_p, counts=n.unlocks, **s['c_trap'])
             n.c_trapped += up
             n.c_down += down
+        hs_t_pair = clamp_bias_bounds(hs_t_pair, bounds)
         n.offsets += record_pair_targets(
             bandit_state, sys_name, labels, ei_p, hs_t_pair, hs_v_pair,
             history=int(run.bandit.offset_history), dims=hs_dims, directional=hs_dir_pair)
