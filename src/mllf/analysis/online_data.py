@@ -54,7 +54,8 @@ GROUP_OUTCOMES = ['passed', 'passed with previous run', 'short of end-state test
                   'few transitions',
                   'unsampled substituent']
 SHORT_RUN_NS = 0.5
-SCAN_VERSION = 6          # bump when scan_runs' rows change (rebuilds caches)
+SCAN_VERSION = 7          # bump when scan_runs' rows change (rebuilds caches)
+# 7: the end-state test counts entries per ns of production (equilibration excluded)
 FULL_TEST = (10, 0.2)
 
 
@@ -544,15 +545,16 @@ def alf_runs(data: OnlineData, pretraining_root,
     cache_path = cache_path or alf_cache_path(pretraining_root)
     cache = load_cache(cache_path)
     key = data.alf_test()
-    by_test = cache.setdefault(key, {})
+    ckey = (SCAN_VERSION,) + tuple(key)   # a change to the test itself rebuilds the cache
+    by_test = cache.setdefault(ckey, {})
     sigs = cache.setdefault('signatures', {})
     changed = False
     for s in data.systems:
         dirs = list(alf_dataset_dirs(s, pretraining_root))
         sig = tuple(sorted((d.name, d.stat().st_mtime_ns) for d in dirs))
-        if s not in by_test or sigs.get((key, s)) != sig:
+        if s not in by_test or sigs.get((ckey, s)) != sig:
             by_test[s] = {d.name: alf_group_runs(d, key) for d in dirs}
-            sigs[(key, s)] = sig
+            sigs[(ckey, s)] = sig
             changed = True
             log.info(f"  ALF runs read: {s} ({len(by_test[s])} datasets)")
             save_cache(cache_path, cache)        # keep progress if interrupted

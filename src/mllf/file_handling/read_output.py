@@ -479,6 +479,52 @@ def _pair_counts(frames, ci: int, cj: int) -> dict[str, int]:
 PHYSICAL_LAMBDA = 0.99   # a site is in a physical state when one substituent has λ >= this
 
 
+def _sites_of_pairs(pairs) -> list[list[int]]:
+    """Blocks grouped into sites: the connected components of the same-site pairs."""
+    parent: dict[int, int] = {}
+
+    def find(x):
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    for a, b in pairs:
+        parent[find(a)] = find(b)
+    sites: dict[int, list[int]] = {}
+    for blk in list(parent):
+        sites.setdefault(find(blk), []).append(blk)
+    return list(sites.values())
+
+
+def parse_endpoint_entries(text: str, pairs) -> dict[str, int] | None:
+    """Entries of each block into its endpoint (λ >= PHYSICAL_LAMBDA) over the
+    printed trajectory, which covers production only: at each site, every
+    change of the physical state is one entry into the new state; the state
+    the trajectory starts in is not an entry. Returns {block ID (str): entries}
+    for the blocks in ``pairs`` (same-site pairs from SINGLE DDG), or None
+    without a trajectory."""
+    first_block, frames = parse_lambda_trajectory(text)
+    if not frames:
+        return None
+    first_block = first_block or 2
+    n_cols = min(len(f) for f in frames)
+    out: dict[str, int] = {}
+    for blocks in _sites_of_pairs(pairs):
+        cols = [(blk, blk - first_block)
+                for blk in sorted(blocks) if 0 <= blk - first_block < n_cols]
+        for blk, _ in cols:
+            out[str(blk)] = 0
+        prev = None
+        for f in frames:
+            state = next((blk for blk, c in cols if f[c] >= PHYSICAL_LAMBDA), None)
+            if state is None or state == prev:
+                continue
+            if prev is not None:
+                out[str(state)] += 1
+            prev = state
+    return out
+
+
 def _pair_transition_counts(frames, pairs, first_block: int,
                             n_cols: int) -> dict[tuple[int, int], int]:
     """Per-pair transition counts at the λ >= PHYSICAL_LAMBDA cutoff.
@@ -496,22 +542,8 @@ def _pair_transition_counts(frames, pairs, first_block: int,
     rare +/-1 when a printed λ is exactly 0.9900 (the trajectory is printed to 4
     decimals; CHARMM compares unrounded values).
     """
-    # group blocks into sites via the pair graph
-    parent: dict[int, int] = {}
-
-    def find(x):
-        while parent.setdefault(x, x) != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-    for a, b in pairs:
-        parent[find(a)] = find(b)
-    sites: dict[int, list[int]] = {}
-    for blk in list(parent):
-        sites.setdefault(find(blk), []).append(blk)
-
     counts: dict[tuple[int, int], int] = {}
-    for blocks in sites.values():
+    for blocks in _sites_of_pairs(pairs):
         cols = [(blk, blk - first_block)
                 for blk in sorted(blocks) if 0 <= blk - first_block < n_cols]
         prev = None

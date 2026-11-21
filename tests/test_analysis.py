@@ -91,16 +91,16 @@ def test_convergence_counts_ns_until_each_side_passes(tmp_path):
 
 def test_alf_runs_judged_by_the_production_test():
     from mllf.cb.system_stages import FRAMES_PER_NS
-    frames = FRAMES_PER_NS          # 1 ns
+    frames = FRAMES_PER_NS          # 1 simulated ns: 0.75 ns of production
     res = {'populations': {'2': {'counts': {'0.99': 0.30 * frames}},
                            '3': {'counts': {'0.99': 0.02 * frames}}},
            'transition_pairs': {'2_3': 6}}
-    assert od.alf_production(res, [2], 1.0, 0.01, 2.0)        # 3 entries / ns each
+    assert od.alf_production(res, [2], 1.0, 0.01, 2.0)        # 3 entries in 0.75 ns each
     res['populations']['3']['counts']['0.99'] = 0.005 * frames
     assert not od.alf_production(res, [2], 1.0, 0.01, 2.0)    # sub 2 under 1% at its endpoint
     res['populations']['3']['counts']['0.99'] = 0.02 * frames
     res['transition_pairs']['2_3'] = 2
-    assert not od.alf_production(res, [2], 1.0, 0.01, 2.0)    # 1 entry / ns
+    assert not od.alf_production(res, [2], 1.0, 0.01, 2.0)    # 1 entry in 0.75 ns
 
 
 def test_alf_test_follows_the_group_stage(tmp_path):

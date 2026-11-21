@@ -81,11 +81,12 @@ def test_end_state_gate_judges_each_substituent():
     assert run_pair_success(ok, PAIR_EDGES, {'success_test': 'pair'}).tolist() == [False, False]
     rare = {'sim_results': _sim(1.0, [30000, 300], 10, {'2_3': 10})}    # 0.8% < 1%
     assert run_pair_success(rare, PAIR_EDGES, {}).tolist() == [False, False]
-    # rate checked against the run's length: 1.5 entries / ns
-    slow = {'sim_results': _sim(4.0, [80000, 70000], 12, {'2_3': 12})}
+    # rate checked against the run's production length (4 simulated ns = 3 ns of
+    # production): 10 crossings = 5 entries, 1.67 / ns
+    slow = {'sim_results': _sim(4.0, [80000, 70000], 10, {'2_3': 10})}
     assert run_pair_success(slow, PAIR_EDGES, {}).tolist() == [False, False]
-    # thresholds from the reward config
-    assert run_pair_success(ok, PAIR_EDGES, {'min_visits_per_ns': 6}).tolist() == [False, False]
+    # thresholds from the reward config (5 entries in 0.75 ns of production: 6.67 / ns)
+    assert run_pair_success(ok, PAIR_EDGES, {'min_visits_per_ns': 7}).tolist() == [False, False]
     # unknown without per-pair transitions or 0.99 counts
     bare = {'sim_results': {**_sim(1.0, [50, 50], 3, {}), 'transition_pairs': None}}
     assert run_pair_success(bare, PAIR_EDGES, {}) is None

@@ -168,7 +168,8 @@ def test_sampling_counts_fractions_entries_and_transitions():
     s = est.sampling(L, [2], dt_ps=1000.0)            # 1 ns per frame
     assert s['fraction'][0] == pytest.approx([3 / 6, 2 / 6])
     assert s['transitions_per_ns'][0] == pytest.approx(3 / 6)
-    assert s['entries_per_ns'][0] == pytest.approx([2 / 6, 2 / 6])
+    # changes into each substituent; the starting state (sub 1) is not an entry
+    assert s['entries_per_ns'][0] == pytest.approx([1 / 6, 2 / 6])
     assert s['physical'] == pytest.approx(5 / 6)
 
 

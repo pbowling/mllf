@@ -391,7 +391,8 @@ def sampling(L: np.ndarray, nsubs: Sequence[int], dt_ps: float, cutoff: float = 
     """Endpoint fraction and entries per ns of each substituent, transitions
     per ns of each site (changes of the substituent at the cutoff, frames
     between endpoints skipped) and the fraction of frames with every site
-    at an endpoint."""
+    at an endpoint. Entries are changes into a substituent; the state at the
+    first frame is not counted as one. ns is that of the trajectory given."""
     st = frame_states(L, nsubs, cutoff)
     ns = len(L) * dt_ps / 1000.0
     frac, entries, trans = [], [], []
@@ -401,8 +402,9 @@ def sampling(L: np.ndarray, nsubs: Sequence[int], dt_ps: float, cutoff: float = 
         on = s[s > 0]
         changes = np.flatnonzero(on[1:] != on[:-1]) + 1 if len(on) > 1 else np.array([], int)
         trans.append(len(changes) / ns if ns else 0.0)
-        first = [int(on[0])] if len(on) else []
-        ent = np.bincount(np.concatenate([first, on[changes]]).astype(int), minlength=n + 1)[1:]
+        # entries: changes into each substituent; the state the trajectory starts
+        # in is not an entry (it came from equilibration, which is not counted)
+        ent = np.bincount(on[changes].astype(int), minlength=n + 1)[1:]
         entries.append((ent / ns if ns else ent * 0.0).tolist())
     return {'ns': ns, 'fraction': frac, 'entries_per_ns': entries, 'transitions_per_ns': trans,
             'physical': float(np.mean(np.all(st > 0, axis=1))) if len(st) else 0.0}

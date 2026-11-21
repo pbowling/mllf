@@ -438,17 +438,26 @@ def site_balanced(saved_data: dict, nsubs_per_site: Sequence[int],
     return True
 
 
-FRAMES_PER_NS = 37500.0     # saved lambda frames per ns (nsavl 10), ours and ALF's
+# Saved lambda frames (nsavl 10, 2 fs: 0.02 ps each) cover production only. A run's
+# simulated ns includes its equilibration (a quarter of the run: 0.25 ns of a 1 ns
+# run), so there are 37500 saved frames per simulated ns, 50000 per ns of production.
+# ALF reports simulated ns, not frames: its frame counts are rebuilt with
+# FRAMES_PER_NS. Entries per ns are per ns of production (SAMPLED_FRAMES_PER_NS).
+FRAMES_PER_NS = 37500.0          # saved frames per simulated ns, ours and ALF's
+SAMPLED_FRAMES_PER_NS = 50000.0  # saved frames per ns of production
 
 
 def production_balanced(saved_data: dict, nsubs_per_site: Sequence[int], cfg: dict) -> bool:
     """End-state test (advance.production): in this one run, every
     substituent spent >= min_end_fraction of the frames at lambda >= 0.99
     (read_output.parse_endpoint_nodes) and entered its endpoint >= min_visits_per_ns
-    times per ns (half its transitions with its site partners,
-    transition_pairs). Pairs need not cross each other directly; Potts / DCA
-    post-processing uses the site's whole state. ``min_end_share`` replaces
-    the flat floor with one that scales with site size: each of a site's n
+    times per ns of production (equilibration excluded; entries counted from the
+    trajectory, the starting state not one, read_output.parse_endpoint_entries;
+    for ALF's runs, which report only transition counts, half its transitions
+    with its site partners, transition_pairs). Pairs need not cross each
+    other directly; Potts / DCA post-processing uses the site's whole state.
+    ``min_end_share`` replaces the flat floor with one that scales with site
+    size: each of a site's n
     substituents needs >= min_end_share / n of the frames (its fair share of
     min_end_share), so a large site is not held to a small site's floor.
     False when the run lacks the per-substituent counts."""
@@ -473,7 +482,8 @@ def endpoint_nodes_sampled(saved_data: dict, nsubs_per_site: Sequence[int],
     min_end = float(cfg.get('min_end_fraction', 0.01))
     min_visits = float(cfg.get('min_visits_per_ns', 2.0))
     min_entries = float(cfg.get('min_entries') or 0)
-    ns = frames / float(cfg.get('frames_per_ns', FRAMES_PER_NS))
+    ns = frames / float(cfg.get('frames_per_ns', SAMPLED_FRAMES_PER_NS))   # production ns
+    direct = nd.get('entries')   # entries counted from the trajectory (ours; not ALF's)
     core = nd.get('core') or {}
     out: list[bool] = []
     start = 0
@@ -483,7 +493,10 @@ def endpoint_nodes_sampled(saved_data: dict, nsubs_per_site: Sequence[int],
         counts = node_transition_counts(saved_data, nodes)
         floor = float(share) / n if share is not None else min_end
         for v in nodes:
-            entries = counts[v] / 2.0 if counts is not None else 0.0
+            if direct is not None:
+                entries = float(direct.get(str(v + 2), 0))
+            else:   # ALF / older runs: half the transitions in and out
+                entries = counts[v] / 2.0 if counts is not None else 0.0
             out.append(core.get(str(v + 2), 0) / frames >= floor and counts is not None
                        and entries / ns >= min_visits and entries >= min_entries)
     return out
@@ -560,6 +573,9 @@ def advance(sys_state: dict, stages: Sequence[dict], system: str, epoch: int,
     nxt = next_stage(stages, system, idx + 1)
     sys_state['stage_epochs'] = 0
     sys_state['combos'] = {}
+    # a hold (group_max_failures: the group waits on its reopened pairs) belongs
+    # to the stage that set it; the next stage may have no pair runs to free it
+    sys_state.pop('group_hold', None)
     if nxt is None:
         sys_state['done'] = True
         sys_state['converged'] = {'criterion': True, 'max_epochs': False}.get(reason)

@@ -16,6 +16,7 @@ import torch
 
 from mllf.cb.pair_weights import is_finite
 from mllf.file_handling.read_output import (
+    parse_endpoint_entries,
     parse_endpoint_nodes,
     parse_fraction_physical_ligand,
     parse_pair_profile,
@@ -244,6 +245,9 @@ def parse_simulation_metrics(output_file: Path) -> dict[str, list]:
             log.debug(f"Site hold-off not parsed from {output_file}: {err}")
         try:
             raw_metrics['endpoint_nodes'] = parse_endpoint_nodes(output_text)
+            if raw_metrics['endpoint_nodes'] is not None:
+                raw_metrics['endpoint_nodes']['entries'] = parse_endpoint_entries(
+                    output_text, list(ddg_data.keys()))
         except Exception as err:
             log.debug(f"Endpoint nodes not parsed from {output_file}: {err}")
 

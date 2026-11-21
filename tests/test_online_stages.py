@@ -269,6 +269,16 @@ def test_advance_through_stages_to_done():
     assert st2['done'] and st2['converged'] is None
 
 
+def test_advance_clears_group_holds():
+    """A group held on its reopened pairs (group_max_failures) is not held into
+    the next stage, which may have no pair runs to free it."""
+    st = ss.init_state(['a'], STAGES)['a']
+    st['group_hold'] = {'group01': ['a|s1|1|2']}
+    st['groups_done'] = {'group02': 'run_003'}
+    ss.advance(st, STAGES, 'a', 4, 'max_epochs')
+    assert 'group_hold' not in st and st['groups_done'] == {'group02': 'run_003'}
+
+
 def test_criterion_met_respects_min_combos():
     assert ss.criterion_met({'fraction': 0.5}, 1, 2)
     assert not ss.criterion_met({'type': 'combos_balanced', 'min_combos': 3}, 2, 2)
@@ -697,6 +707,29 @@ def test_endpoint_nodes_and_the_production_test():
     saved['transition_pairs'] = {'2_3': 2}  # one visit per ns
     assert not ss.production_balanced(saved, [2], {'min_visits_per_ns': 2})
     assert not ss.production_balanced({'populations': [1, 1]}, [2], {})
+
+
+def test_endpoint_entries_skip_the_starting_state_and_use_production_ns():
+    from mllf.file_handling.read_output import parse_endpoint_entries
+    # starts at sub 1 (block 2), then 2, 1, 2: entries 1 into block 2, 2 into block 3
+    lam = [1.0] * 5 + [0.5] * 2 + [0.0] * 5 + [1.0] * 5 + [0.0] * 5
+    text = " LAMBDA.......TIME(ps).. .BLOCKS   2   THRU BLOCK    3\n" + ''.join(
+        f" LAMBDA>  {0.02 * (k + 1):.4f}  {a:.4f}  {1 - a:.4f}\n" for k, a in enumerate(lam))
+    assert parse_endpoint_entries(text, [(2, 3)]) == {'2': 1, '3': 2}
+    # 1 ns of production (50000 frames): 2 entries each pass; the starting state
+    # does not make up for a missing entry
+    nodes = {'frames': ss.SAMPLED_FRAMES_PER_NS, 'core': {'2': 20000, '3': 17000},
+             'entries': {'2': 2, '3': 2}}
+    saved = {'endpoint_nodes': nodes, 'transition_pairs': {'2_3': 4}}
+    assert ss.production_balanced(saved, [2], {'min_end_share': 0.02, 'min_visits_per_ns': 2})
+    nodes['entries'] = {'2': 1, '3': 2}
+    assert not ss.production_balanced(saved, [2], {'min_end_share': 0.02,
+                                                   'min_visits_per_ns': 2})
+    # without direct counts (ALF), half the transitions: 3 / 2 = 1.5 per ns
+    del nodes['entries']
+    saved['transition_pairs'] = {'2_3': 3}
+    assert not ss.production_balanced(saved, [2], {'min_end_share': 0.02,
+                                                   'min_visits_per_ns': 2})
 
 
 def test_production_test_floor_scales_with_site_size():
