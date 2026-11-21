@@ -1225,10 +1225,10 @@ def _route_group(run: TrainingRun, rec: EpochRecord, sys_name: str, st: dict, st
       unsampled substituents' reference pairs reopen (``_route_to_pairs``);
     * else, a site with >= long_min_site_subs substituents or more than one
       site: long_runs runs long_factor times as long (``_long_group_steps``).
-      A long run in which every substituent holds its endpoint share sends
-      the group back to full-length runs; after long_runs, it goes back
-      when its best long run sampled more substituents than its best
-      full-length run, else its still unsampled substituents' pairs reopen;
+      A long run in which every substituent holds its endpoint share, or
+      long runs whose best sampled more substituents than its best
+      full-length run, keep it on long runs until it passes; long runs
+      that did not improve reopen its still unsampled substituents' pairs;
     * else it carries on and is checked again after check_runs more runs.
     """
     cfg = stage['group_route']
@@ -1239,17 +1239,19 @@ def _route_group(run: TrainingRun, rec: EpochRecord, sys_name: str, st: dict, st
     label = f"{sys_name}/{cdir.name.split('_site')[0]}"
     route['runs'] = int(route.get('runs', 0)) + 1
     if route['mode'] == 'long':
+        if route.get('long_kept'):
+            return                     # stays on long runs until it passes
         route['long_ever'] = [a or b for a, b in zip(route.get('long_ever') or ok, ok)]
         route['long_best'] = max(int(route.get('long_best', 0)), sum(ok))
         ratio = system_stages.endpoint_share_ratio(saved_data, nsubs, test) or 0.0
         if ratio >= 1.0:
-            route.update(mode='normal', runs=0, ever=None, best_ok=0)
-            msg = f"{label}: every endpoint sampled in a long run; back to full-length runs"
+            route['long_kept'] = True
+            msg = f"{label}: every endpoint sampled in a long run; stays on long runs"
         elif route['runs'] >= int(cfg.get('long_runs', 3)):
             if route['long_best'] > int(route.get('best_ok', 0)):
-                route.update(mode='normal', runs=0, ever=None, best_ok=0)
+                route['long_kept'] = True
                 msg = (f"{label}: long runs improved ({route['long_best']} vs "
-                       f"{route.get('best_ok', 0)} substituents); back to full-length runs")
+                       f"{route.get('best_ok', 0)} substituents); stays on long runs")
             else:
                 missing = [i for i, v in enumerate(route['long_ever']) if not v]
                 _route_to_pairs(run, rec, sys_name, st, stage, cdir, missing,

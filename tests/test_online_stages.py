@@ -516,10 +516,10 @@ def _route_saved(shares, entries):
             'transition_pairs': {'2_3': 1}}
 
 
-def test_group_route_sends_a_large_group_to_long_runs_and_back():
+def test_group_route_keeps_a_large_group_on_long_runs_once_they_work():
     # two sites of 2: after check_runs (2) runs with 3 of 4 substituents sampled
-    # the group gets long runs; a long run holding every endpoint share sends
-    # it back to full-length runs
+    # the group gets long runs; a long run holding every endpoint share keeps
+    # it on long runs (no return to full-length runs, where it may fail again)
     stage = {'name': 'g', 'advance': {'production': {'min_end_share': 0.02}},
              'group_route': {'check_runs': 2, 'min_sampled': 0.5, 'long_runs': 3}}
     st, rec = {}, tl.EpochRecord()
@@ -531,8 +531,28 @@ def test_group_route_sends_a_large_group_to_long_runs_and_back():
     assert route['mode'] == 'long' and route['runs'] == 0
     shares_met = _route_saved([0.3, 0.3, 0.3, 0.02], [3, 3, 3, 1])     # entries short
     tl._route_group(None, rec, 's', st, stage, cdir, shares_met, [2, 2])
-    assert route['mode'] == 'normal' and route['runs'] == 0
-    assert any('back to full-length' in m for m in rec.routed)
+    assert route['mode'] == 'long' and route['long_kept']
+    assert any('stays on long runs' in m for m in rec.routed)
+    for _ in range(5):              # no further routing while it stays long
+        tl._route_group(None, rec, 's', st, stage, cdir, part, [2, 2])
+    assert route['mode'] == 'long' and len(rec.routed) == 2
+
+
+def test_group_route_long_runs_without_improvement_reopen_pairs(monkeypatch):
+    # after long_runs long runs no better than its full-length runs, the
+    # substituents still unsampled in them have their reference pairs reopened
+    stage = {'name': 'g', 'advance': {'production': {'min_end_share': 0.02}},
+             'group_route': {'check_runs': 1, 'min_sampled': 0.5, 'long_runs': 2}}
+    st, rec = {}, tl.EpochRecord()
+    cdir = Path('/x/group01_site1_subs_1_2__site2_subs_1_3')
+    part = _route_saved([0.3, 0.3, 0.3, 0.0], [3, 3, 3, 0])
+    tl._route_group(None, rec, 's', st, stage, cdir, part, [2, 2])
+    sent = []
+    monkeypatch.setattr(tl, '_route_to_pairs',
+                        lambda run, rec, sn, st, stage, cdir, missing, why: sent.append(missing))
+    for _ in range(2):
+        tl._route_group(None, rec, 's', st, stage, cdir, part, [2, 2])
+    assert sent == [[3]]
 
 
 def test_group_route_long_runs_double_the_run_length(tmp_path):
