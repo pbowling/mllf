@@ -49,6 +49,7 @@ from mllf.cb.workflow_utils import (
     load_bandit_state,
     save_bandit_state,
     select_combos_by_uncertainty,
+    template_steps,
 )
 from mllf.file_handling.archive import archive_config, archive_systems
 from mllf.file_handling.combo_sets import is_group_combo, reversed_pair
@@ -218,6 +219,7 @@ class EpochRecord:
     passed: list[str] = field(default_factory=list)
     reopened: list[tuple[str, int]] = field(default_factory=list)
     paired: list[tuple[str, int]] = field(default_factory=list)
+    routed: list[str] = field(default_factory=list)            # group_route changes
     holdoff: list[str] = field(default_factory=list)
     groupfix: list[str] = field(default_factory=list)
     rows: list[dict] = field(default_factory=list)
@@ -674,10 +676,13 @@ def plan_per_system(run: TrainingRun, epoch: int) -> EpochPlan | None:
                     fraction=float(stg.get('group_ready_fraction', 1.0)),
                     retire_after=stg.get('retire_after_epochs'),
                     held=holds.get(Path(g).name),
+                    held_fraction=float((run.stage_state[sn].get('group_hold_fraction') or {})
+                                        .get(Path(g).name, 1.0)),
                     retire_requires_success=retire_rule(plan, stg, sn),
                     min_resolved_per_site=int(stg.get('group_min_resolved_per_site', 0))):
                 plan.ready_groups.append(g)
                 holds.pop(Path(g).name, None)
+                (run.stage_state[sn].get('group_hold_fraction') or {}).pop(Path(g).name, None)
     if plan.ready_groups:
         run.active_train_combos = run.active_train_combos + plan.ready_groups
         log.info(f"  Ready groups in the pool: {len(plan.ready_groups)}")
@@ -994,6 +999,9 @@ def run_steps(run: TrainingRun, plan: EpochPlan, sys_name: str, combo_name: str)
         return None
     if combo_name in _group_names(run, sys_name):
         grs = stage.get('group_run_steps')
+        long = _long_group_steps(run, sys_name, combo_name, stage)
+        if long is not None:
+            return long
         return (int(grs['equil']), int(grs['prod'])) if grs else None
     rs = stage.get('run_steps')
     if not rs:
@@ -1015,6 +1023,23 @@ def run_steps(run: TrainingRun, plan: EpochPlan, sys_name: str, combo_name: str)
                                             retire_rule(plan, stage, sys_name)))):
         return int(brs['equil']), int(brs['prod'])
     return int(rs['equil']), int(rs['prod'])
+
+
+def _long_group_steps(run: TrainingRun, sys_name: str, combo_name: str,
+                      stage: dict) -> tuple[int, int] | None:
+    """(equil, prod) of a group in its long runs (stage key group_route): the
+    whole run long_factor times the template's, the extra time all production
+    (equilibration unchanged). None when the group is not in long runs."""
+    route = ((run.stage_state.get(sys_name) or {}).get('group_route') or {}).get(combo_name)
+    cfg = stage.get('group_route')
+    if not cfg or not route or route.get('mode') != 'long':
+        return None
+    sys_cfg = next((s for s in run.systems_cfg if s.get('name') == sys_name), {})
+    tpl = template_steps(sys_cfg.get('input_dir', ''))
+    if tpl is None:
+        return None
+    total = float(cfg.get('long_factor', 2.0)) * (tpl['equil'] + tpl['prod'])
+    return int(tpl['equil']), int(round(total - tpl['equil']))
 
 
 def reserve_pool(run: TrainingRun, plan: EpochPlan) -> list[str]:
@@ -1160,6 +1185,103 @@ def _reopen_failed_group(run: TrainingRun, rec: EpochRecord, sys_name: str, st: 
     run.save_bandit_state()
 
 
+def _route_to_pairs(run: TrainingRun, rec: EpochRecord, sys_name: str, st: dict, stage: dict,
+                    cdir: Path, unsampled: list[int], why: str) -> None:
+    """group_route: reopen the reference pairs of the group's unsampled
+    substituents (node indices) and hold the group until pairs_release of
+    them are resolved or retired; then it runs at full length again."""
+    cfg = stage['group_route']
+    rset = stage.get('group_reopen_set') or stage.get('reference_set')
+    allowed = _set_pair_keys(run, sys_name, rset) if rset else set()
+    labels = [(site, sub) for site, subs in system_stages.combo_sites(cdir) for sub in subs]
+    subs = {(f"s{labels[i][0]}", str(labels[i][1])) for i in unsampled if i < len(labels)}
+    own = [k for k in system_stages.combo_pair_keys(sys_name, cdir) if not allowed or k in allowed]
+    keys = [k for k in own if any(k.split('|')[1] == s and s_ in k.split('|')[2:]
+                                  for s, s_ in subs)]
+    if not keys:
+        return
+    system_stages.reopen_pairs(run.bandit_state, keys, stage['name'])
+    st.setdefault('group_hold', {})[cdir.name] = keys
+    st.setdefault('group_hold_fraction', {})[cdir.name] = float(cfg.get('pairs_release', 0.5))
+    route = st['group_route'][cdir.name]
+    route.update(mode='normal', runs=0, ever=None, best_ok=0)
+    route['to_pairs'] = int(route.get('to_pairs', 0)) + 1
+    label = f"{sys_name}/{cdir.name.split('_site')[0]}"
+    rec.reopened.append((label, len(keys)))
+    line = (f"  [GROUP] {label}: {why}; {len(unsampled)} unsampled substituent(s), "
+            f"{len(keys)} pair(s) reopened, back after {cfg.get('pairs_release', 0.5):.0%} settle")
+    log.info('%s', line)
+    rec.stage_lines.append(line)
+    run.save_bandit_state()
+
+
+def _route_group(run: TrainingRun, rec: EpochRecord, sys_name: str, st: dict, stage: dict,
+                 cdir: Path, saved_data: dict, nsubs: list[int]) -> None:
+    """Stage key group_route, for a group run that did not pass. Each
+    substituent is sampled in a run when it meets the end-state test there
+    (advance.production). After check_runs full-length runs:
+
+    * fewer than min_sampled of its substituents sampled in any run: the
+      unsampled substituents' reference pairs reopen (``_route_to_pairs``);
+    * else, a site with >= long_min_site_subs substituents or more than one
+      site: long_runs runs long_factor times as long (``_long_group_steps``).
+      A long run in which every substituent holds its endpoint share sends
+      the group back to full-length runs; after long_runs, it goes back
+      when its best long run sampled more substituents than its best
+      full-length run, else its still unsampled substituents' pairs reopen;
+    * else it carries on and is checked again after check_runs more runs.
+    """
+    cfg = stage['group_route']
+    test = (stage.get('advance') or {}).get('production') or {'min_end_share': 0.02}
+    ok = system_stages.endpoint_nodes_sampled(saved_data, nsubs, test) or [False] * sum(nsubs)
+    route = st.setdefault('group_route', {}).setdefault(
+        cdir.name, {'mode': 'normal', 'runs': 0, 'ever': None, 'best_ok': 0})
+    label = f"{sys_name}/{cdir.name.split('_site')[0]}"
+    route['runs'] = int(route.get('runs', 0)) + 1
+    if route['mode'] == 'long':
+        route['long_ever'] = [a or b for a, b in zip(route.get('long_ever') or ok, ok)]
+        route['long_best'] = max(int(route.get('long_best', 0)), sum(ok))
+        ratio = system_stages.endpoint_share_ratio(saved_data, nsubs, test) or 0.0
+        if ratio >= 1.0:
+            route.update(mode='normal', runs=0, ever=None, best_ok=0)
+            msg = f"{label}: every endpoint sampled in a long run; back to full-length runs"
+        elif route['runs'] >= int(cfg.get('long_runs', 3)):
+            if route['long_best'] > int(route.get('best_ok', 0)):
+                route.update(mode='normal', runs=0, ever=None, best_ok=0)
+                msg = (f"{label}: long runs improved ({route['long_best']} vs "
+                       f"{route.get('best_ok', 0)} substituents); back to full-length runs")
+            else:
+                missing = [i for i, v in enumerate(route['long_ever']) if not v]
+                _route_to_pairs(run, rec, sys_name, st, stage, cdir, missing,
+                                'long runs did not improve')
+                return
+        else:
+            return
+        rec.routed.append(msg)
+        log.info('  [GROUP] %s', msg)
+        return
+    route['ever'] = [a or b for a, b in zip(route.get('ever') or ok, ok)]
+    route['best_ok'] = max(int(route.get('best_ok', 0)), sum(ok))
+    if route['runs'] < int(cfg.get('check_runs', 10)):
+        return
+    frac = sum(route['ever']) / len(route['ever'])
+    if frac < float(cfg.get('min_sampled', 0.5)):
+        missing = [i for i, v in enumerate(route['ever']) if not v]
+        _route_to_pairs(run, rec, sys_name, st, stage, cdir, missing,
+                        f"{frac:.0%} of its substituents sampled in {route['runs']} runs")
+        return
+    big = len(nsubs) > 1 or max(nsubs) >= int(cfg.get('long_min_site_subs', 7))
+    if big:
+        route.update(mode='long', runs=0, long_best=0, long_ever=None)
+        msg = (f"{label}: {frac:.0%} sampled; {cfg.get('long_runs', 3)} runs "
+               f"{cfg.get('long_factor', 2.0):g}x as long")
+    else:
+        route['runs'] = 0
+        msg = f"{label}: {frac:.0%} sampled; carries on at full length"
+    rec.routed.append(msg)
+    log.info('  [GROUP] %s', msg)
+
+
 def record_group_runs(run: TrainingRun, stats: dict, epoch: int, rec: EpochRecord) -> None:
     """Record each combos_balanced / groups_done stage's latest runs: the
     balance test (pooled over group_pass_window runs), passes, hold-offs,
@@ -1214,6 +1336,9 @@ def record_group_runs(run: TrainingRun, stats: dict, epoch: int, rec: EpochRecor
             st.setdefault('groups_done', {}).setdefault(cdir.name, export_rd)
             # pairs running alongside it are no longer needed
             (st.get('group_pairs_open') or {}).pop(cdir.name, None)
+        elif (groups and cdir.name not in (st.get('groups_done') or {})
+              and stage.get('group_route')):
+            _route_group(run, rec, sys_name, st, stage, cdir, saved_data, nsubs)
         elif (groups and cdir.name not in (st.get('groups_done') or {})
               and not (gc and gc.get('stepped'))):
             _reopen_failed_group(run, rec, sys_name, st, stage, cdir, saved_data)
@@ -1436,7 +1561,7 @@ def _epoch_log_block(run: TrainingRun, plan: EpochPlan, stats: dict, rec: EpochR
         plan.epoch, runs, failed=stats.get('permanently_failed', []),
         pair_short=stats.get('pair_success_short'), pair_full=stats.get('pair_success_full'),
         groups_run=runs['groups'], groups_passed=rec.passed, groups_reopened=rec.reopened,
-        groups_paired=rec.paired,
+        groups_paired=rec.paired, groups_routed=rec.routed,
         groups_holdoff=rec.holdoff, groups_corrected=rec.groupfix,
         validation=rec.val_pair_success, gate=rec.gate, regression=stats.get('regression'),
         hindsight=stats.get('hindsight'), systems=rec.rows, stage_changes=rec.changes,

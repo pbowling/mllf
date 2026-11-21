@@ -290,22 +290,26 @@ def group_ready(bandit_state: dict | None, system: str, group_combo, ref_keys: s
                 fraction: float = 1.0, retire_after: int | None = None,
                 held: Iterable[str] | None = None,
                 retire_requires_success=False,
-                min_resolved_per_site: int = 0) -> bool:
+                min_resolved_per_site: int = 0,
+                held_fraction: float = 1.0) -> bool:
     """At least ``fraction`` of a group's reference pairs (its within-site pairs
     in ``ref_keys``) are resolved (``pair_resolved``), so the group can run.
     With ``retire_after``, retired pairs (``pair_retired``) are left out of
     the count: the group test, not a pair that cannot be freed, decides.
     ``held``: pair keys the group waits on regardless of ``fraction`` (pairs
     reopened after the group failed, ``reopen_pairs``); each must be
-    resolved or retired. ``min_resolved_per_site`` (stage key
+    resolved or retired, or with ``held_fraction`` < 1 that fraction of them
+    (stage key group_route: pairs_release). ``min_resolved_per_site`` (stage key
     group_min_resolved_per_site): a group spanning more than one site also
     needs at least that many resolved reference pairs at every site, so it
     never opens with a site that has no evidence."""
     store = (bandit_state or {}).get(OFFSET_KEY, {})
-    for k in held or ():
-        if not pair_settled(store.get(k), stage, adv, prior_sd,
-                            *retire_terms(k, retire_after, retire_requires_success)):
-            return False
+    held = list(held or ())
+    n_settled = sum(pair_settled(store.get(k), stage, adv, prior_sd,
+                                 *retire_terms(k, retire_after, retire_requires_success))
+                    for k in held)
+    if held and n_settled < held_fraction * len(held):
+        return False
 
     def _resolved(k):
         return pair_resolved(store.get(k), stage, int(

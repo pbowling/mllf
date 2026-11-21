@@ -50,6 +50,7 @@ def format_epoch_block(epoch: int, runs: dict[str, int], failed: Sequence[str] =
                        groups_run: int = 0, groups_passed: Sequence[str] = (),
                        groups_reopened: Sequence[tuple[str, int]] = (),
                        groups_paired: Sequence[tuple[str, int]] = (),
+                       groups_routed: Sequence[str] = (),
                        groups_holdoff: Sequence[str] = (), groups_corrected: Sequence[str] = (),
                        validation: dict | None = None, gate: str | None = None,
                        regression: dict | None = None, hindsight: dict | None = None,
@@ -88,6 +89,8 @@ def format_epoch_block(epoch: int, runs: dict[str, int], failed: Sequence[str] =
     if groups_paired:
         lines.append("  Pairs alongside groups: " + ', '.join(
             f"{g} ({n} pairs reopened)" for g, n in groups_paired))
+    if groups_routed:
+        lines.append("  Group routes: " + '; '.join(groups_routed))
     if groups_holdoff:
         lines.append("  Groups with a held-off endpoint: " + ', '.join(groups_holdoff))
     if groups_corrected:

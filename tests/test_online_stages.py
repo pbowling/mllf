@@ -10,6 +10,7 @@ import torch
 import yaml
 
 from mllf.cb import system_stages as ss
+from mllf.cb import training_loop as tl
 from mllf.cb.cost_ledger import alf_cost, record_runs, simulated_ns, summarize_ledger
 from mllf.cb.export_biases import (
     UNCONVERGED_SUFFIX,
@@ -489,6 +490,60 @@ def test_group_ready_fraction():
     g = '/x/group01_site1_subs_1_2_3_4_5'
     assert ss.group_ready(state, 's', g, ref, 'p', {'successes': 2}, fraction=0.75)      # 3 of 4
     assert not ss.group_ready(state, 's', g, ref, 'p', {'successes': 2}, fraction=1.0)
+
+
+def test_group_ready_held_fraction():
+    # group_route: a group held on 4 reopened pairs returns once half are settled
+    ok = {'stages': {'p': {'visits': 2, 'successes': 2}}}
+    held = ['s|s1|1|2', 's|s1|1|3', 's|s1|1|4', 's|s1|1|5']
+    state = {OFFSET_KEY: {'s|s1|1|2': ok}}
+    g = '/x/group01_site1_subs_1_2_3_4_5'
+    assert not ss.group_ready(state, 's', g, set(), 'p', {'successes': 2}, fraction=0.0,
+                              held=held, held_fraction=0.5)          # 1 of 4
+    state[OFFSET_KEY]['s|s1|1|3'] = ok
+    assert ss.group_ready(state, 's', g, set(), 'p', {'successes': 2}, fraction=0.0,
+                          held=held, held_fraction=0.5)              # 2 of 4
+    assert not ss.group_ready(state, 's', g, set(), 'p', {'successes': 2}, fraction=0.0,
+                              held=held)                             # default: every pair
+
+
+def _route_saved(shares, entries):
+    """epoch_results for a 1 ns production run: per node, its endpoint share and entries."""
+    frames = ss.SAMPLED_FRAMES_PER_NS
+    return {'endpoint_nodes': {'frames': frames,
+                               'core': {str(i + 2): v * frames for i, v in enumerate(shares)},
+                               'entries': {str(i + 2): e for i, e in enumerate(entries)}},
+            'transition_pairs': {'2_3': 1}}
+
+
+def test_group_route_sends_a_large_group_to_long_runs_and_back():
+    # two sites of 2: after check_runs (2) runs with 3 of 4 substituents sampled
+    # the group gets long runs; a long run holding every endpoint share sends
+    # it back to full-length runs
+    stage = {'name': 'g', 'advance': {'production': {'min_end_share': 0.02}},
+             'group_route': {'check_runs': 2, 'min_sampled': 0.5, 'long_runs': 3}}
+    st, rec = {}, tl.EpochRecord()
+    cdir = Path('/x/group01_site1_subs_1_2__site2_subs_1_3')
+    part = _route_saved([0.3, 0.3, 0.3, 0.0], [3, 3, 3, 0])
+    for _ in range(2):
+        tl._route_group(None, rec, 's', st, stage, cdir, part, [2, 2])
+    route = st['group_route'][cdir.name]
+    assert route['mode'] == 'long' and route['runs'] == 0
+    shares_met = _route_saved([0.3, 0.3, 0.3, 0.02], [3, 3, 3, 1])     # entries short
+    tl._route_group(None, rec, 's', st, stage, cdir, shares_met, [2, 2])
+    assert route['mode'] == 'normal' and route['runs'] == 0
+    assert any('back to full-length' in m for m in rec.routed)
+
+
+def test_group_route_long_runs_double_the_run_length(tmp_path):
+    (tmp_path / 'msld_flat.py').write_text("esteps = 125000\nnsteps = 375000\n")
+    g = 'group01_site1_subs_1_2__site2_subs_1_3'
+    stage = {'name': 'g', 'group_route': {'long_factor': 2.0}}
+    run = SimpleNamespace(stage_state={'s': {'group_route': {g: {'mode': 'long'}}}},
+                          systems_cfg=[{'name': 's', 'input_dir': str(tmp_path)}])
+    assert tl._long_group_steps(run, 's', g, stage) == (125000, 875000)   # 2 ns in all
+    run.stage_state['s']['group_route'][g]['mode'] = 'normal'
+    assert tl._long_group_steps(run, 's', g, stage) is None
 
 
 def test_short_runs_count_without_confirmation():

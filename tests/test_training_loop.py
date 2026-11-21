@@ -229,6 +229,41 @@ def test_failed_group_resolves_its_reference_pairs_in_a_groups_only_stage(tmp_pa
     assert 'Groups back to pairs: sysA/group01 (2 pairs reopened)' in log_text
 
 
+def test_group_route_sends_an_unsampled_group_to_its_pairs(tmp_path, fake_cluster):
+    """group_route: after check_runs runs with fewer than min_sampled of its
+    substituents sampled (the fake runs carry no endpoint counts: none are),
+    the reference pairs of its unsampled substituents reopen and it waits
+    until pairs_release of them settle, then runs again."""
+    sys_a, _ = make_system(tmp_path, 'sysA', [(1, [1, 2, 3])])
+    sys_a['combo_sets'] = {'groups': [{1: [1, 2, 3]}], 'no_pairs': [],
+                           'refpairs': {'pairs_of': 'groups', 'reference_only': True}}
+    sys_a['export_combo_set'] = 'groups'
+    cfg = _hindsight(_config(tmp_path, [sys_a], validation_per_system=0))
+    cfg['curriculum'] = {
+        'enabled': True, 'per_system': True, 'max_train_combos_per_stage': 10,
+        'stages': [{
+            'name': 'groups_only', 'epochs': 5, 'combo_set': 'no_pairs', 'group_set': 'groups',
+            'reference_set': 'refpairs', 'group_ready_fraction': 0.0,
+            'group_reopen_set': 'refpairs', 'retire_after_epochs': 1,
+            'run_steps': {'equil': 100, 'prod': 400}, 'explore_min_transitions': 1,
+            'explore_min_fraction': 0.0,
+            'group_route': {'check_runs': 1, 'min_sampled': 0.5, 'pairs_release': 0.5},
+            'advance': {'type': 'groups_done', 'successes': 1,
+                        'production': {'min_end_share': 0.02}}}]}
+    torch.manual_seed(0)
+    run_training(_write_config(tmp_path, cfg))
+
+    out = Path(sys_a['out_dir'])
+    group = out / 'group01_site1_subs_1_2_3'
+    runs = sorted(p.name for p in group.glob('run_*'))
+    # epoch 0 fails the check; epoch 1 its reference pairs run while it waits;
+    # once they retire (retire_after_epochs: 1) it runs again
+    assert runs[0] == 'run_000' and 'run_001' not in runs and len(runs) >= 2
+    assert sorted(p.parent.name for p in out.glob('pair*/run_001'))
+    log_text = (tmp_path / 'ck' / 'epoch_summary.log').read_text()
+    assert 'Groups back to pairs: sysA/group01' in log_text
+
+
 def test_failed_group_keeps_running_with_its_reference_pairs_alongside(tmp_path, fake_cluster):
     """group_reopen_hold: false: the failing group runs every epoch while its
     reopened reference pairs run next to it."""
