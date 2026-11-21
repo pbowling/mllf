@@ -1,5 +1,8 @@
 """mllf.analysis: log parsing, run outcomes, convergence tables, names and figures."""
 import json
+import os
+import shutil
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -8,10 +11,21 @@ import pytest
 pd = pytest.importorskip('pandas')
 pytest.importorskip('matplotlib')
 
+# E402: these modules import pandas and matplotlib, so they follow the skips above
+from mllf.analysis import free_energy as fe  # noqa: E402
 from mllf.analysis import online_data as od  # noqa: E402
-from mllf.analysis.common import Output, environment_of, table_text  # noqa: E402
+from mllf.analysis import online_plots as op  # noqa: E402
+from mllf.analysis import style as bs  # noqa: E402
+from mllf.analysis.common import (  # noqa: E402
+    Output,
+    environment_of,
+    load_cache,
+    save_cache,
+    table_text,
+)
 from mllf.analysis.pretrain_data import family_of, system_name  # noqa: E402
 from mllf.analysis.pretrain_plots import metrics, nearest_systems  # noqa: E402
+from mllf.cb.system_stages import FRAMES_PER_NS  # noqa: E402
 
 
 LOG = """Scouting before epoch 0 (s): 1 groups scouted
@@ -90,7 +104,6 @@ def test_convergence_counts_ns_until_each_side_passes(tmp_path):
 
 
 def test_alf_runs_judged_by_the_production_test():
-    from mllf.cb.system_stages import FRAMES_PER_NS
     frames = FRAMES_PER_NS          # 1 simulated ns: 0.75 ns of production
     res = {'populations': {'2': {'counts': {'0.99': 0.30 * frames}},
                            '3': {'counts': {'0.99': 0.02 * frames}}},
@@ -177,8 +190,6 @@ def test_sampled_mode_passes_a_run_with_every_substituent_sampled_once(tmp_path)
 
 
 def test_alf_runs_read_again_when_a_dataset_is_replaced(tmp_path, monkeypatch):
-    import os
-    import shutil
     root = tmp_path / 'pre'
     (root / 'sysA_group1' / 'run1').mkdir(parents=True)
     (root / 'sysA_group1.new' / 'run1').mkdir(parents=True)     # being rebuilt: ignored
@@ -200,9 +211,6 @@ def test_alf_runs_read_again_when_a_dataset_is_replaced(tmp_path, monkeypatch):
 
 
 def test_caches_saved_at_once_do_not_collide(tmp_path):
-    from concurrent.futures import ThreadPoolExecutor
-
-    from mllf.analysis.common import load_cache, save_cache
     path = tmp_path / 'c.pkl'
     with ThreadPoolExecutor(4) as ex:
         list(ex.map(lambda i: save_cache(path, {'i': i}), range(40)))
@@ -230,8 +238,6 @@ def test_metrics_and_nearest_systems():
 
 
 def test_figures_draw(tmp_path):
-    from mllf.analysis import online_plots as op
-    from mllf.analysis import style as bs
     bs.apply_style()
     epochs = pd.DataFrame({'epoch': [0, 1], 'pairs_pct': [50.0, 75.0],
                            'groups_pct': [np.nan, 100.0], 'validation_pct': [0.0, np.nan]})
@@ -257,7 +263,6 @@ def test_figures_draw(tmp_path):
 
 def test_free_energy_panels_share_a_range_covering_every_curve():
     pytest.importorskip('matplotlib')
-    from mllf.analysis import free_energy as fe
     x = np.linspace(0.0125, 0.9875, 40)
     bump = np.sin(np.pi * x)
 

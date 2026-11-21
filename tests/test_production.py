@@ -1,4 +1,5 @@
 """Production replicas and their end-state free energies."""
+import site
 import struct
 from pathlib import Path
 
@@ -6,6 +7,7 @@ import numpy as np
 import pytest
 import yaml
 
+import mllf
 from mllf import production as prod
 from mllf.analysis import estimators as est
 from mllf.file_handling.read_lambda import read_lmd
@@ -233,6 +235,10 @@ def test_production_analysis_writes_free_energies_and_report(tmp_path, monkeypat
     pytest.importorskip('pandas')
     pytest.importorskip('matplotlib')
     pytest.importorskip('scipy')
+    # pandas, matplotlib and scipy are optional: imported after the skips so the
+    # other tests in this file run without them
+    import pandas as pd
+
     from mllf.analysis.production import analyze_production
     combo = _combo(tmp_path)
     b = [0.0, -3.7, 5.8]
@@ -249,7 +255,6 @@ def test_production_analysis_writes_free_energies_and_report(tmp_path, monkeypat
         L = sample_frames(rng, g, np.array(b), [3], 50000)
         write_lmd(out / f'replica_0{k}' / 'res' / 'x_flat.lmd', L, b)
     report = analyze_production(out, n_boot=10).read_text()
-    import pandas as pd
     df = pd.read_csv(out / 'analysis' / 'tables' / 'free_energies.csv')
     assert list(df['site1_system']) == [4, 5, 6]
     assert np.allclose(df['G_wham'], g, atol=0.1)
@@ -259,9 +264,6 @@ def test_production_analysis_writes_free_energies_and_report(tmp_path, monkeypat
 
 
 def test_analysis_command_puts_a_source_tree_on_the_path(monkeypatch, tmp_path):
-    import site
-
-    import mllf
     src = Path(mllf.__file__).resolve().parents[1]
     monkeypatch.setattr(site, 'getsitepackages', lambda: [str(tmp_path)])
     monkeypatch.setattr(site, 'getusersitepackages', lambda: str(tmp_path / 'user'))
