@@ -522,8 +522,8 @@ def _train_epochs(policy, optimizer, scheduler, runs, inputs: RunInputs, weights
 
     Each epoch logs the loss of each bias head on the training runs and, with
     a validation split, on the held-out runs. Each head keeps the weights of
-    its epoch with the lowest selection loss (validation if there is a split,
-    else training); best_policy.pt joins the four heads' best weights and is
+    its epoch with the lowest selection loss (``opts.select_on``: training by
+    default, or validation with a split); best_policy.pt joins the four heads' best weights and is
     rewritten whenever a head improves. Training stops once no head has
     improved for ``opts.patience`` epochs. A checkpoint is written per epoch."""
     held = set(val_idx or [])
@@ -531,7 +531,11 @@ def _train_epochs(policy, optimizer, scheduler, runs, inputs: RunInputs, weights
     # one run per group: pretrain_epoch's per-group gradient accumulation
     groups = {f"run_{i}": [i] for i in ok if i not in held}
     val_groups = {f"run_{i}": [i] for i in ok if i in held}
-    on = 'validation' if val_groups else 'training'
+    if opts.select_on not in ('training', 'validation'):
+        raise ValueError(f"select_on must be 'training' or 'validation', not {opts.select_on!r}")
+    if opts.select_on == 'validation' and not val_groups:
+        raise ValueError("select_on: validation needs a validation split (val_fraction > 0)")
+    on = opts.select_on
     kw = dict(graph_cache=inputs.graph_cache, reward_weighted=reward_weighted,
               awr_temperature=opts.awr_temperature, pairwise_weights_cache=weights_cache,
               unimol_config=unimol.epoch_config(), consensus_dict=inputs.consensus,
@@ -553,7 +557,7 @@ def _train_epochs(policy, optimizer, scheduler, runs, inputs: RunInputs, weights
         scheduler.step()
         val = (pretrain_epoch(policy, optimizer, runs, reward_config, device, groups=val_groups,
                               train=False, **kw) if val_groups else None)
-        sel = (val or stats)['head_loss']
+        sel = (val if on == 'validation' else stats)['head_loss']
         improved = []
         for d in range(len(HEADS)):
             if sel[d] < progress.best_head_loss[d]:
@@ -577,8 +581,8 @@ def _train_epochs(policy, optimizer, scheduler, runs, inputs: RunInputs, weights
             return '  '.join(f"{v:9.4f}{'*' if mark and d in improved else ' '}"
                              for d, v in enumerate(losses))
         log.info(f"  {epoch + 1:3d}/{opts.epochs:<3d}| training:  "
-                 f"{row(stats['head_loss'], not val_groups)}"
-                 + (f"| validation: {row(val['head_loss'], True)}" if val else '')
+                 f"{row(stats['head_loss'], on == 'training')}"
+                 + (f"| validation: {row(val['head_loss'], on == 'validation')}" if val else '')
                  + f"| {lr:.2e}")
         log.debug(f"    {stats['num_runs']} training runs ({stats['num_updates']} gradient "
                   f"steps), loss {stats['loss']:.4f}"

@@ -140,10 +140,16 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         type=float,
         default=0.0,
         metavar="F",
-        help="Each bias head keeps the weights of its epoch with the lowest training loss, "
-             "and best_policy.pt joins them. F > 0 holds out every run of this fraction of "
-             "the combo directories (seeded, --val-seed) and selects on their loss instead "
-             "(default: 0, no hold-out).",
+        help="Hold out every run of this fraction of the combo directories (seeded, "
+             "--val-seed) and report their loss each epoch (default: 0, no hold-out). "
+             "Selection and early stopping follow --select-on.",
+    )
+    parser.add_argument(
+        "--select-on",
+        choices=("training", "validation"),
+        default="training",
+        help="The loss each bias head's best epoch (best_policy.pt joins them) and early "
+             "stopping use: training (default) or validation (needs --val-fraction > 0).",
     )
     parser.add_argument(
         "--val-seed",
@@ -156,9 +162,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         type=int,
         default=10,
         help="Early stopping patience (default: 10): training stops once no bias head's "
-             "selection loss (training, or validation with --val-fraction) has improved for "
-             "this many "
-             "consecutive epochs.",
+             "selection loss (--select-on) has improved for this many consecutive epochs.",
     )
     parser.add_argument(
         "--reward-weighted",
@@ -375,6 +379,7 @@ def _run(args: argparse.Namespace, dirs: list[str]) -> None:
         patience=args.patience,
         val_fraction=args.val_fraction,
         val_seed=args.val_seed,
+        select_on=args.select_on,
         reward_weighted=args.reward_weighted,
         awr_temperature=args.awr_temperature,
         use_per_pair_awr=not args.no_per_pair_awr,

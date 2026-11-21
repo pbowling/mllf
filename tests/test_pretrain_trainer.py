@@ -103,7 +103,7 @@ def test_each_head_keeps_its_best_epoch_and_training_stops_when_none_improve(
     runs = _runs(10)
     inputs = RunInputs(graph_cache=[_graph(i) for i in range(10)], n_ok=10,
                        nsubs_by_system={}, consensus=None)
-    opts = PretrainOptions(epochs=100, patience=3, val_fraction=0.2)
+    opts = PretrainOptions(epochs=100, patience=3, val_fraction=0.2, select_on='validation')
     opt = torch.optim.Adam(pol.parameters(), lr=1e-3)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=100)
     progress = tr._Progress()
@@ -162,3 +162,46 @@ def test_by_default_each_head_selects_on_its_training_loss(tmp_path, monkeypatch
     assert progress.best_head_epoch == [2, 3, 1, 3] and progress.last_epoch == 5
     best = torch.load(tmp_path / 'best_policy.pt', weights_only=False)
     assert best['selected_on'] == 'training'
+
+
+@pytest.mark.filterwarnings('ignore:Detected call of:UserWarning')
+def test_validation_split_is_reported_while_training_loss_selects(tmp_path, monkeypatch):
+    # val_fraction > 0 with the default select_on: the held-out runs are scored
+    # each epoch, but each head's best epoch and the early stop use the
+    # training loss (validation keeps falling here and is ignored)
+    train_script = {1: [5, 5, 1, 5], 2: [1, 5, 2, 5], 3: [2, 4, 2, 1]}
+    state = {'epoch': 0, 'val_calls': 0}
+
+    def fake_epoch(policy, optimizer, runs, reward_config, device, groups=None, train=True,
+                   **kw):
+        if train:
+            state['epoch'] += 1
+            losses = [float(v) for v in train_script.get(state['epoch'], [9, 9, 9, 9])]
+        else:
+            state['val_calls'] += 1
+            losses = [1.0 / state['epoch']] * 4
+        return {'loss': sum(losses), 'num_runs': len(groups), 'num_updates': len(groups),
+                'head_loss': losses}
+
+    monkeypatch.setattr(tr, 'pretrain_epoch', fake_epoch)
+    pol = _policy()
+    runs = _runs(10)
+    inputs = RunInputs(graph_cache=[_graph(i) for i in range(10)], n_ok=10,
+                       nsubs_by_system={}, consensus=None)
+    opts = PretrainOptions(epochs=100, patience=2, val_fraction=0.2)
+    assert opts.select_on == 'training'
+    opt = torch.optim.Adam(pol.parameters(), lr=1e-3)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=100)
+    progress = tr._Progress()
+    tr._train_epochs(pol, opt, sched, runs, inputs, None, None, False,
+                     UnimolSettings.from_config({}), opts, {}, tmp_path, torch.device('cpu'),
+                     progress, val_idx=tr.split_validation(runs, opts.val_fraction))
+    assert progress.best_head_epoch == [2, 3, 1, 3] and progress.last_epoch == 5
+    assert state['val_calls'] == 5
+    best = torch.load(tmp_path / 'best_policy.pt', weights_only=False)
+    assert best['selected_on'] == 'training'
+    with pytest.raises(ValueError):
+        tr._train_epochs(pol, opt, sched, runs, inputs, None, None, False,
+                         UnimolSettings.from_config({}),
+                         PretrainOptions(epochs=1, select_on='validation'), {}, tmp_path,
+                         torch.device('cpu'), tr._Progress(), val_idx=[])

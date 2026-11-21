@@ -30,8 +30,11 @@ class PretrainOptions:
         val_fraction / val_seed: each bias head keeps the weights of its epoch
             with the lowest training loss (its loss averaged over the training
             runs), and best_policy.pt joins them. A fraction > 0 holds out every
-            run of that fraction of the combo directories (seeded) and selects
-            on their loss instead (default 0: no hold-out).
+            run of that fraction of the combo directories (seeded); their loss is
+            reported each epoch (default 0: no hold-out).
+        select_on: 'training' (default) or 'validation': the loss each head's
+            best epoch and the early stop (patience) use. 'validation' needs
+            val_fraction > 0.
         patience: stop after this many epochs in which no head improved.
         reward_weighted: weight each run's loss by its (clamped) reward.
         awr_temperature: beta in exp(r / beta).
@@ -60,6 +63,7 @@ class PretrainOptions:
     patience: int = 10
     val_fraction: float = 0.0
     val_seed: int = 0
+    select_on: str = 'training'
     reward_weighted: bool = False
     awr_temperature: float = 0.5
     use_per_pair_awr: bool = True
