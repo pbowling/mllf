@@ -1,5 +1,6 @@
 """Multi-substituent hindsight, the per-site b fit, the cost ledger, per-system
 stages and the final-bias export's labelling."""
+import json
 import math
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,10 +11,18 @@ import yaml
 
 from mllf.cb import system_stages as ss
 from mllf.cb.cost_ledger import alf_cost, record_runs, simulated_ns, summarize_ledger
-from mllf.cb.export_biases import input_dir_labels
+from mllf.cb.export_biases import (
+    UNCONVERGED_SUFFIX,
+    best_group_run,
+    input_dir_labels,
+    label_group_export,
+)
 from mllf.cb.hindsight import (
     KB_KCAL,
     OFFSET_KEY,
+    depth_config,
+    depth_end_hindsight,
+    endpoint_depth,
     hindsight_targets,
     lambda_states,
     linear_edge_variance,
@@ -26,6 +35,7 @@ from mllf.cb.hindsight import (
 from mllf.cb.workflow_utils import set_msld_steps, template_steps
 from mllf.file_handling import combo_sets as cs
 from mllf.file_handling.manifests import build_combo_dir_lookup, ensure_combo_dir_exists
+from mllf.file_handling.read_output import parse_endpoint_entries, parse_endpoint_nodes
 from mllf.file_handling.write_bias_coeff import fit_site_b, write_variables_from_actions
 
 
@@ -188,7 +198,6 @@ def test_ledger_records_once_and_summarizes(tmp_path):
     ledger = tmp_path / 'cost_ledger.json'
     assert record_runs(ledger, [('sysA', str(run), True)], 'train', 0, {'sysA': 'pairs'}) == 1
     assert record_runs(ledger, [('sysA', str(run), True)], 'train', 0, {'sysA': 'pairs'}) == 0
-    import json
     summ = summarize_ledger(json.loads(ledger.read_text()))
     assert summ['sysA']['stages']['pairs'] == {'runs': 1, 'ns': pytest.approx(1.0)}
 
@@ -494,7 +503,6 @@ def test_short_runs_count_without_confirmation():
 
 
 def test_label_group_export_renames_unconverged(tmp_path):
-    from mllf.cb.export_biases import UNCONVERGED_SUFFIX, label_group_export
     g = tmp_path / 'sys' / 'group01_site1_subs_1_2_3'
     g.mkdir(parents=True)
     (g / 'variables.py').write_text('x')
@@ -509,6 +517,36 @@ def test_label_group_export_renames_unconverged(tmp_path):
     out2 = label_group_export(out, 'sys', g, '/runs/run_007',
                               rows)        # later passed: renamed back
     assert out2.name == 'group01_site1_subs_1_2_3' and (out2 / 'confidence.json').exists()
+
+
+def test_unconverged_group_exports_its_best_training_run(tmp_path):
+    combo = tmp_path / 'runs' / 'group01_site1_subs_1_2'
+    cfg = {'min_end_share': 0.02, 'min_visits_per_ns': 2.0}
+    # run_000: sub 2 short of its share; run_001: both pass, rarer; run_002: both
+    # pass with the larger rarest share (the best); run_003: no endpoint counts
+    cores = [{'2': 20000, '3': 100}, {'2': 20000, '3': 600}, {'2': 20000, '3': 900}, None]
+    for i, core in enumerate(cores):
+        r = combo / f'run_{i:03d}'
+        r.mkdir(parents=True)
+        (r / 'variables.py').write_text(f'run {i}')
+        nodes = {'frames': 50000, 'core': core, 'entries': {'2': 3, '3': 3}} if core else None
+        torch.save({'endpoint_nodes': nodes, 'transition_pairs': {'2_3': 6}},
+                   r / 'epoch_results.pt')
+    best = best_group_run(combo, [2], cfg)
+    assert best['run'].endswith('run_002') and best['subs_ok'] == 2
+    g = tmp_path / 'export' / 'group01_site1_subs_1_2'
+    g.mkdir(parents=True)
+    (g / 'variables.py').write_text('estimate')
+    out = label_group_export(g, 'sys', g, None, [], best)
+    assert (out / 'variables.py').read_text() == 'run 2'
+    assert (out / 'variables_estimate.py').read_text() == 'estimate'
+    info = json.loads((out / 'confidence.json').read_text())
+    assert info['biases'] == 'best_run' and info['best_run']['run'].endswith('run_002')
+    out = label_group_export(out, 'sys', g, None, [], best)      # idempotent
+    assert (out / 'variables_estimate.py').read_text() == 'estimate'
+    out = label_group_export(out, 'sys', g, '/runs/run_009', [], best)   # passed since
+    assert (out / 'variables.py').read_text() == 'estimate'
+    assert not (out / 'variables_estimate.py').exists()
 
 
 # Retirement, group holds, reversed partners
@@ -552,7 +590,6 @@ def test_group_ready_waits_for_held_pairs():
 
 
 def test_group_failed_pairs_are_those_with_an_unsampled_substituent(tmp_path):
-    import json
     g = tmp_path / 'group01_site1_subs_1_5_9'
     g.mkdir()
     (g / 'mapping.json').write_text(json.dumps([
@@ -680,7 +717,6 @@ def test_held_off_sites_needs_dominance_and_several_partners():
 
 
 def test_group_failed_pairs_pools_failed_runs(tmp_path):
-    import json
     g = tmp_path / 'group01_site1_subs_1_5_9'
     g.mkdir()
     (g / 'mapping.json').write_text(json.dumps([
@@ -694,7 +730,6 @@ def test_group_failed_pairs_pools_failed_runs(tmp_path):
 
 
 def test_endpoint_nodes_and_the_production_test():
-    from mllf.file_handling.read_output import parse_endpoint_nodes
     lam = [1.0] * 60 + [0.97] * 10 + [0.0] * 30
     text = " LAMBDA.......TIME(ps).. .BLOCKS   2   THRU BLOCK    3\n" + ''.join(
         f" LAMBDA>  {0.02 * (k + 1):.4f}  {a:.4f}  {1 - a:.4f}\n" for k, a in enumerate(lam))
@@ -710,7 +745,6 @@ def test_endpoint_nodes_and_the_production_test():
 
 
 def test_endpoint_entries_skip_the_starting_state_and_use_production_ns():
-    from mllf.file_handling.read_output import parse_endpoint_entries
     # starts at sub 1 (block 2), then 2, 1, 2: entries 1 into block 2, 2 into block 3
     lam = [1.0] * 5 + [0.5] * 2 + [0.0] * 5 + [1.0] * 5 + [0.0] * 5
     text = " LAMBDA.......TIME(ps).. .BLOCKS   2   THRU BLOCK    3\n" + ''.join(
@@ -744,7 +778,6 @@ def test_production_test_floor_scales_with_site_size():
 
 
 def test_endpoint_depth_targets_s_toward_the_site_size_target():
-    from mllf.cb.hindsight import depth_config, depth_end_hindsight, endpoint_depth
     cfg = depth_config(True)
     nodes = {'core': {'3': 400}, 'shoulder': {'3': 100}}
     K, held = endpoint_depth(nodes, 3, 0.593)

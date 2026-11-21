@@ -23,7 +23,10 @@ Confidence labels (``label_final_biases``): each exported group directory gets
 ``CONFIDENCE.txt`` / ``confidence.json`` listing whether the group passed its
 group test and, for every pair in the group, whether it is resolved, was run
 but not resolved, or was never run (with visits, good runs and the b/c offset
-uncertainty). A group that never passed is renamed ``<group>_unconverged``.
+uncertainty). A group that never passed is renamed ``<group>_unconverged``,
+and its variables.py is replaced by that of its best training run
+(``best_group_run``: the most substituents meeting the end-state test, then
+the rarest endpoint share; the estimate is kept as variables_estimate.py).
 The training driver labels each system when it finishes; for a finished run::
 
     python -m mllf.cb.export_biases config.yaml --label checkpoints_online_A
@@ -160,11 +163,41 @@ def group_confidence(system: str, group_combo, ref_keys: set, bandit_state: dict
     return rows
 
 
+def best_group_run(combo_dir, nsubs_per_site, test_cfg: dict) -> dict | None:
+    """A group's best training run: the most substituents meeting the end-state
+    test (``test_cfg``, the stage's advance.production), then the largest
+    rarest endpoint share relative to its floor, the later run on ties.
+    Returns {'run', 'subs_ok', 'nsubs', 'min_share_ratio'}, or None without a
+    scorable run (epoch_results.pt with endpoint counts, and variables.py)."""
+    best, best_key = None, None
+    for i, r in enumerate(sorted(Path(combo_dir).glob('run_*'))):
+        f, v = r / 'epoch_results.pt', r / 'variables.py'
+        if not (f.exists() and v.exists()):
+            continue
+        try:
+            saved = torch.load(f, weights_only=False)
+        except (OSError, RuntimeError, EOFError) as err:
+            log.debug(f"  {f}: not read ({err})")
+            continue
+        ok = ss.endpoint_nodes_sampled(saved, nsubs_per_site, test_cfg)
+        if ok is None:
+            continue
+        ratio = ss.endpoint_share_ratio(saved, nsubs_per_site, test_cfg) or 0.0
+        key = (sum(ok), ratio, i)
+        if best_key is None or key > best_key:
+            best_key = key
+            best = {'run': str(r), 'subs_ok': int(sum(ok)), 'nsubs': len(ok),
+                    'min_share_ratio': round(float(ratio), 4)}
+    return best
+
+
 def label_group_export(group_dir, system: str, group_combo, passed_run: str | None,
-                       rows: list[dict]) -> Path:
+                       rows: list[dict], best_run: dict | None = None) -> Path:
     """Write CONFIDENCE.txt / confidence.json into an exported group directory
-    and rename it ``<group>_unconverged`` if the group never passed. Returns
-    the (possibly renamed) directory. Idempotent."""
+    and rename it ``<group>_unconverged`` if the group never passed; then its
+    variables.py is that of ``best_run`` (``best_group_run``), the exported
+    estimate kept as variables_estimate.py. Returns the (possibly renamed)
+    directory. Idempotent."""
     group_dir = Path(group_dir)
     name = Path(group_combo).name
     base = group_dir.parent / name
@@ -175,13 +208,27 @@ def label_group_export(group_dir, system: str, group_combo, passed_run: str | No
                 shutil.rmtree(target)
             d.rename(target)
     target.mkdir(parents=True, exist_ok=True)
+    var, est = target / 'variables.py', target / 'variables_estimate.py'
+    use_best = not passed_run and best_run is not None
+    if use_best:
+        if not est.exists() and var.exists():
+            shutil.copy2(var, est)
+        shutil.copy2(Path(best_run['run']) / 'variables.py', var)
+    elif est.exists():          # passed since: the estimate again
+        shutil.copy2(est, var)
+        est.unlink()
     n_res = sum(r['status'] == 'resolved' for r in rows)
     info = {'system': system, 'group': name, 'group_passed': bool(passed_run),
-            'passing_run': passed_run, 'pairs_resolved': n_res, 'pairs': len(rows),
-            'pair_confidence': rows}
+            'passing_run': passed_run, 'biases': 'best_run' if use_best else 'estimate',
+            'best_run': best_run if use_best else None,
+            'pairs_resolved': n_res, 'pairs': len(rows), 'pair_confidence': rows}
     (target / 'confidence.json').write_text(json.dumps(info, indent=1))
     lines = [f"{system} / {name}",
              (f"Group PASSED (every substituent sampled) in {passed_run}" if passed_run else
+              f"Group did NOT pass: no run sampled every substituent; biases are those of its "
+              f"best training run, {best_run['run']} ({best_run['subs_ok']}/{best_run['nsubs']} "
+              f"substituents met the end-state test); the model + pair-offset estimate is in "
+              f"variables_estimate.py" if use_best else
               "Group did NOT pass: no run sampled every substituent; biases are the model + "
               "pair-offset estimate"),
              f"Pairs resolved: {n_res}/{len(rows)}", "",
@@ -208,6 +255,9 @@ def label_final_biases(checkpoint_dir, config: dict, systems: list[str] | None =
                       if st.get('group_set')), None)
     if stage_cfg is None:
         return 0
+    # the end-state test unconverged groups' runs are ranked by (best_group_run)
+    test_cfg = ((stage_cfg.get('advance') or {}).get('production')
+                or {'min_end_share': 0.02, 'min_visits_per_ns': 2.0})
     n = 0
     for sys_cfg in config.get('systems', []):
         name = sys_cfg.get('name')
@@ -226,7 +276,12 @@ def label_final_biases(checkpoint_dir, config: dict, systems: list[str] | None =
                 continue
             rows = group_confidence(name, g, ref_keys, bandit, stage_cfg['name'], stage_cfg.get(
                 'advance') or {}, BanditConfig.from_config(config).offset_prior_sd)
-            label_group_export(exported / gname, name, g, passed.get(gname), rows)
+            best = None
+            if gname not in passed and sys_cfg.get('out_dir'):
+                cdir = Path(sys_cfg['out_dir']) / gname
+                nsubs = [len(v) for _, v in ss.combo_sites(cdir)]
+                best = best_group_run(cdir, nsubs, test_cfg)
+            label_group_export(exported / gname, name, g, passed.get(gname), rows, best)
             n += 1
     return n
 

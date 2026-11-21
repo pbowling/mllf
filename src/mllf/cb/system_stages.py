@@ -502,6 +502,25 @@ def endpoint_nodes_sampled(saved_data: dict, nsubs_per_site: Sequence[int],
     return out
 
 
+def endpoint_share_ratio(saved_data: dict, nsubs_per_site: Sequence[int],
+                         cfg: dict) -> float | None:
+    """The rarest substituent's endpoint share relative to its floor in the
+    end-state test (``min_end_share`` / n, else ``min_end_fraction``): >= 1
+    when every substituent holds its share. None without endpoint counts."""
+    nd = saved_data.get('endpoint_nodes') or {}
+    frames = nd.get('frames') or 0
+    if frames <= 0:
+        return None
+    share = cfg.get('min_end_share')
+    core = nd.get('core') or {}
+    ratios, start = [], 0
+    for n in nsubs_per_site:
+        floor = float(share) / n if share is not None else float(cfg.get('min_end_fraction', 0.01))
+        ratios += [core.get(str(v + 2), 0) / frames / floor for v in range(start, start + n)]
+        start += n
+    return min(ratios) if ratios else None
+
+
 def pooled_group_test(history: Sequence[dict], nsubs_per_site: Sequence[int],
                       min_population_ratio: float,
                       min_site_transitions: int) -> tuple[bool, str | None]:
