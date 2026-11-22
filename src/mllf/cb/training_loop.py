@@ -1003,6 +1003,13 @@ def run_steps(run: TrainingRun, plan: EpochPlan, sys_name: str, combo_name: str)
         if long is not None:
             return long
         return (int(grs['equil']), int(grs['prod'])) if grs else None
+    # group_route pairs_run_steps: pairs reopened for a group's failing
+    # substituents run this long instead of the stage's run_steps
+    prs = (stage.get('group_route') or {}).get('pairs_run_steps')
+    if prs:
+        keys = system_stages.combo_pair_keys(sys_name, combo_name)
+        if keys and set(keys) <= _reopened_keys(run.stage_state.get(sys_name)):
+            return int(prs['equil']), int(prs['prod'])
     rs = stage.get('run_steps')
     if not rs:
         return None
@@ -1185,19 +1192,47 @@ def _reopen_failed_group(run: TrainingRun, rec: EpochRecord, sys_name: str, st: 
     run.save_bandit_state()
 
 
+def _substituent_pairs(run: TrainingRun, sys_name: str, stage: dict, cdir: Path,
+                       idx: list[int]) -> list[str]:
+    """The group's pair keys (in group_reopen_set, else reference_set, when
+    set) that include one of the substituents at node indices ``idx``."""
+    rset = stage.get('group_reopen_set') or stage.get('reference_set')
+    allowed = _set_pair_keys(run, sys_name, rset) if rset else set()
+    labels = [(site, sub) for site, subs in system_stages.combo_sites(cdir) for sub in subs]
+    subs = {(f"s{labels[i][0]}", str(labels[i][1])) for i in idx if i < len(labels)}
+    own = [k for k in system_stages.combo_pair_keys(sys_name, cdir) if not allowed or k in allowed]
+    return [k for k in own if any(k.split('|')[1] == s and s_ in k.split('|')[2:]
+                                  for s, s_ in subs)]
+
+
+def _pairs_alongside(run: TrainingRun, rec: EpochRecord, sys_name: str, stage: dict,
+                     st: dict, cdir: Path, failing: list[int], why: str) -> bool:
+    """group_route: reopen the pairs of the group's failing substituents (node
+    indices) to run alongside it (group_pairs_open); the group does not wait.
+    False when none of its pairs includes a failing substituent."""
+    keys = _substituent_pairs(run, sys_name, stage, cdir, failing)
+    if not keys:
+        return False
+    system_stages.reopen_pairs(run.bandit_state, keys, stage['name'])
+    opened = st.setdefault('group_pairs_open', {})
+    opened[cdir.name] = sorted(set(opened.get(cdir.name) or []) | set(keys))
+    label = f"{sys_name}/{cdir.name.split('_site')[0]}"
+    rec.paired.append((label, len(keys)))
+    line = (f"  [GROUP] {label}: {why}; {len(failing)} failing substituent(s), "
+            f"{len(keys)} pair(s) reopened to run alongside it")
+    log.info('%s', line)
+    rec.stage_lines.append(line)
+    run.save_bandit_state()
+    return True
+
+
 def _route_to_pairs(run: TrainingRun, rec: EpochRecord, sys_name: str, st: dict, stage: dict,
                     cdir: Path, unsampled: list[int], why: str) -> None:
     """group_route: reopen the reference pairs of the group's unsampled
     substituents (node indices) and hold the group until pairs_release of
     them are resolved or retired; then it runs at full length again."""
     cfg = stage['group_route']
-    rset = stage.get('group_reopen_set') or stage.get('reference_set')
-    allowed = _set_pair_keys(run, sys_name, rset) if rset else set()
-    labels = [(site, sub) for site, subs in system_stages.combo_sites(cdir) for sub in subs]
-    subs = {(f"s{labels[i][0]}", str(labels[i][1])) for i in unsampled if i < len(labels)}
-    own = [k for k in system_stages.combo_pair_keys(sys_name, cdir) if not allowed or k in allowed]
-    keys = [k for k in own if any(k.split('|')[1] == s and s_ in k.split('|')[2:]
-                                  for s, s_ in subs)]
+    keys = _substituent_pairs(run, sys_name, stage, cdir, unsampled)
     if not keys:
         return
     system_stages.reopen_pairs(run.bandit_state, keys, stage['name'])
@@ -1222,14 +1257,23 @@ def _route_group(run: TrainingRun, rec: EpochRecord, sys_name: str, st: dict, st
     (advance.production). After check_runs full-length runs:
 
     * fewer than min_sampled of its substituents sampled in any run: the
-      unsampled substituents' reference pairs reopen (``_route_to_pairs``);
+      unsampled substituents' reference pairs reopen (``_route_to_pairs``),
+      or, with low_sampled: long, it goes to long runs like a large group;
     * else, a site with >= long_min_site_subs substituents or more than one
       site: long_runs runs long_factor times as long (``_long_group_steps``).
       A long run in which every substituent holds its endpoint share, or
       long runs whose best sampled more substituents than its best
       full-length run, keep it on long runs until it passes; long runs
-      that did not improve reopen its still unsampled substituents' pairs;
+      that did not improve reopen its still unsampled substituents' pairs
+      (with failing_pairs: alongside, they run alongside it while it goes
+      back to full-length runs, instead of holding it);
     * else it carries on and is checked again after check_runs more runs.
+
+    kept_check_runs: a group kept on long runs that has not passed after that
+    many more long runs reopens the pairs of the substituents none of them
+    sampled, to run alongside it (it stays on long runs); checked again after
+    as many runs. pairs_run_steps ({equil, prod}; ``run_steps``): the length
+    of reopened pairs' runs (default the stage's run_steps).
     """
     cfg = stage['group_route']
     test = (stage.get('advance') or {}).get('production') or {'min_end_share': 0.02}
@@ -1240,6 +1284,16 @@ def _route_group(run: TrainingRun, rec: EpochRecord, sys_name: str, st: dict, st
     route['runs'] = int(route.get('runs', 0)) + 1
     if route['mode'] == 'long':
         if route.get('long_kept'):
+            kc = cfg.get('kept_check_runs')
+            if kc:
+                route['kept_runs'] = int(route.get('kept_runs', 0)) + 1
+                route['kept_ever'] = [a or b for a, b in zip(route.get('kept_ever') or ok, ok)]
+                if route['kept_runs'] >= int(kc):
+                    failing = [i for i, v in enumerate(route['kept_ever']) if not v]
+                    route.update(kept_runs=0, kept_ever=None)
+                    if failing:
+                        _pairs_alongside(run, rec, sys_name, stage, st, cdir, failing,
+                                         f"not passed in {kc} more long runs")
             return                     # stays on long runs until it passes
         route['long_ever'] = [a or b for a, b in zip(route.get('long_ever') or ok, ok)]
         route['long_best'] = max(int(route.get('long_best', 0)), sum(ok))
@@ -1254,8 +1308,14 @@ def _route_group(run: TrainingRun, rec: EpochRecord, sys_name: str, st: dict, st
                        f"{route.get('best_ok', 0)} substituents); stays on long runs")
             else:
                 missing = [i for i, v in enumerate(route['long_ever']) if not v]
-                _route_to_pairs(run, rec, sys_name, st, stage, cdir, missing,
-                                'long runs did not improve')
+                if cfg.get('failing_pairs', 'hold') == 'alongside':
+                    _pairs_alongside(run, rec, sys_name, stage, st, cdir, missing,
+                                     'long runs did not improve')
+                    route.update(mode='normal', runs=0, ever=None, best_ok=0)
+                    route['to_pairs'] = int(route.get('to_pairs', 0)) + 1
+                else:
+                    _route_to_pairs(run, rec, sys_name, st, stage, cdir, missing,
+                                    'long runs did not improve')
                 return
         else:
             return
@@ -1267,13 +1327,14 @@ def _route_group(run: TrainingRun, rec: EpochRecord, sys_name: str, st: dict, st
     if route['runs'] < int(cfg.get('check_runs', 10)):
         return
     frac = sum(route['ever']) / len(route['ever'])
-    if frac < float(cfg.get('min_sampled', 0.5)):
+    low = frac < float(cfg.get('min_sampled', 0.5))
+    if low and cfg.get('low_sampled', 'pairs') != 'long':
         missing = [i for i, v in enumerate(route['ever']) if not v]
         _route_to_pairs(run, rec, sys_name, st, stage, cdir, missing,
                         f"{frac:.0%} of its substituents sampled in {route['runs']} runs")
         return
     big = len(nsubs) > 1 or max(nsubs) >= int(cfg.get('long_min_site_subs', 7))
-    if big:
+    if big or low:
         route.update(mode='long', runs=0, long_best=0, long_ever=None)
         msg = (f"{label}: {frac:.0%} sampled; {cfg.get('long_runs', 3)} runs "
                f"{cfg.get('long_factor', 2.0):g}x as long")

@@ -555,6 +555,75 @@ def test_group_route_long_runs_without_improvement_reopen_pairs(monkeypatch):
     assert sent == [[3]]
 
 
+def test_group_route_low_sampled_long_sends_a_small_group_to_long_runs(monkeypatch):
+    # low_sampled: long: a one-site group of 3 (not large) with 1 of 3 sampled
+    # gets long runs instead of its pairs
+    stage = {'name': 'g', 'advance': {'production': {'min_end_share': 0.02}},
+             'group_route': {'check_runs': 1, 'min_sampled': 0.5, 'low_sampled': 'long'}}
+    st, rec = {}, tl.EpochRecord()
+    cdir = Path('/x/group01_site1_subs_1_2_3')
+    sent = []
+    monkeypatch.setattr(tl, '_route_to_pairs', lambda *a: sent.append(a))
+    tl._route_group(None, rec, 's', st, stage, cdir, _route_saved([0.3, 0.0, 0.0], [3, 0, 0]),
+                    [3])
+    assert st['group_route'][cdir.name]['mode'] == 'long' and not sent
+
+
+def test_group_route_failing_pairs_alongside_return_the_group_to_full_length(monkeypatch):
+    # failing_pairs: alongside: long runs that did not improve reopen the
+    # unsampled substituents' pairs next to the group, which is not held
+    stage = {'name': 'g', 'advance': {'production': {'min_end_share': 0.02}},
+             'group_route': {'check_runs': 1, 'min_sampled': 0.5, 'long_runs': 2,
+                             'failing_pairs': 'alongside'}}
+    st, rec = {}, tl.EpochRecord()
+    cdir = Path('/x/group01_site1_subs_1_2__site2_subs_1_3')
+    part = _route_saved([0.3, 0.3, 0.3, 0.0], [3, 3, 3, 0])
+    tl._route_group(None, rec, 's', st, stage, cdir, part, [2, 2])
+    sent = []
+    monkeypatch.setattr(tl, '_pairs_alongside',
+                        lambda run, rec, sn, stage, st, cdir, failing, why: sent.append(failing))
+    for _ in range(2):
+        tl._route_group(None, rec, 's', st, stage, cdir, part, [2, 2])
+    route = st['group_route'][cdir.name]
+    assert sent == [[3]] and route['mode'] == 'normal' and 'group_hold' not in st
+
+
+def test_group_route_kept_check_runs_pairs_the_failing_substituents(monkeypatch):
+    # a group kept on long runs that has not passed after kept_check_runs more
+    # runs reopens the pairs of the substituents none of them sampled, and
+    # stays on long runs
+    stage = {'name': 'g', 'advance': {'production': {'min_end_share': 0.02}},
+             'group_route': {'kept_check_runs': 2}}
+    cdir = Path('/x/group01_site1_subs_1_2__site2_subs_1_3')
+    st = {'group_route': {cdir.name: {'mode': 'long', 'runs': 3, 'long_kept': True}}}
+    rec = tl.EpochRecord()
+    sent = []
+    monkeypatch.setattr(tl, '_pairs_alongside',
+                        lambda run, rec, sn, stage, st, cdir, failing, why: sent.append(failing))
+    tl._route_group(None, rec, 's', st, stage, cdir,
+                    _route_saved([0.3, 0.3, 0.0, 0.0], [3, 3, 0, 0]), [2, 2])
+    assert not sent
+    tl._route_group(None, rec, 's', st, stage, cdir,
+                    _route_saved([0.3, 0.0, 0.3, 0.0], [3, 0, 3, 0]), [2, 2])
+    route = st['group_route'][cdir.name]
+    assert sent == [[3]] and route['mode'] == 'long' and route['kept_runs'] == 0
+
+
+def test_pairs_run_steps_set_the_length_of_reopened_pairs(monkeypatch):
+    # group_route pairs_run_steps: a pair reopened for a group runs that long;
+    # another pair keeps the stage's run_steps
+    stage = {'name': 'g', 'run_steps': {'equil': 100, 'prod': 400},
+             'group_route': {'pairs_run_steps': {'equil': 100, 'prod': 900}}}
+    held, other = 'pair01_site1_subs_1_2', 'pair02_site1_subs_1_3'
+    run = SimpleNamespace(per_system=True, stages=[stage], bandit_state={},
+                          stage_state={'s': {'stage': 0, 'done': False, 'group_pairs_open': {
+                              'group01_site1_subs_1_2_3': ss.combo_pair_keys('s', held)}}})
+    monkeypatch.setattr(tl, '_group_names', lambda run, sn: set())
+    plan = SimpleNamespace()
+    assert tl.run_steps(run, plan, 's', held) == (100, 900)
+    assert tl.run_steps(run, plan, 's', other) == (100, 400)
+
+
 def test_group_route_long_runs_double_the_run_length(tmp_path):
     (tmp_path / 'msld_flat.py').write_text("esteps = 125000\nnsteps = 375000\n")
     g = 'group01_site1_subs_1_2__site2_subs_1_3'
