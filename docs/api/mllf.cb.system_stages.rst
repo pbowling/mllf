@@ -19,6 +19,7 @@
       combos_progress
       criterion_met
       endpoint_nodes_sampled
+      endpoint_share_ratio
       group_failed_pairs
       group_ready
       held_off_sites

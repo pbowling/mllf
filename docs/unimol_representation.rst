@@ -35,8 +35,8 @@ cached, since the same substituent appears in pairs and in groups.
 
 The ``unimol`` settings change what the model sees, so online training and pretraining
 must use the same ones (:doc:`cb_pretraining`). The defaults are the settings of the
-current pretrained model (``pretraining_Nov02b``), so a config that leaves them out matches
-it:
+released model (recorded in its ``pretrain_metadata.json``), so a config that leaves them
+out matches it:
 
 .. code-block:: yaml
 

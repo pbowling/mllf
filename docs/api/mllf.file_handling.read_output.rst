@@ -8,6 +8,7 @@
 
    .. autosummary::
    
+      parse_endpoint_entries
       parse_endpoint_nodes
       parse_fraction_physical_ligand
       parse_lambda_trajectory

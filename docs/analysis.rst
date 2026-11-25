@@ -130,10 +130,10 @@ the options:
 .. code-block:: yaml
 
    analysis:
-     out: checkpoints_online_1/analysis   # default: <output.base_dir>/analysis
+     out: runs/checkpoints/analysis       # default: <output.base_dir>/analysis
      pretraining_root: ../pretraining     # default: alf_root
      validation: true
-     free_energy: [luis_bace_solvent]     # or true for every system; default: none
+     free_energy: [ligand_solv]           # or true for every system; default: none
      format: png                          # or pdf
 
 For pretraining, ``mllf pretrain --analyze`` (or ``analysis: true`` in the pretraining

@@ -474,7 +474,7 @@ Stage Settings
        for ``linear``, ``quadratic``, ``skew`` and ``end`` (``null`` leaves a side open).
        Each proposal and each target a pair's correction records is clamped, so a
        correction cannot grow past a limit and jump when a later stage lifts it. In
-       ALF's converged biases c is rarely below 0, and |x| and |s| rarely exceed 13 and 7.
+       ALF's converged biases c is rarely below 0, and :math:`|x|` and :math:`|s|` rarely exceed 13 and 7.
    * - ``advance``
      - When a system may leave the stage early (below).
 

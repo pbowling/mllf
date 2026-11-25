@@ -1,4 +1,4 @@
-mllf.cb.export\_biases
+﻿mllf.cb.export\_biases
 ======================
 
 .. automodule:: mllf.cb.export_biases
@@ -8,6 +8,7 @@ mllf.cb.export\_biases
 
    .. autosummary::
    
+      best_group_run
       export_final_biases
       group_confidence
       input_dir_labels

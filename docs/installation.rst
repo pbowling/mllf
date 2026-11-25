@@ -1,42 +1,79 @@
 Installation
 ============
 
-``mllf`` needs Python 3.10 or newer, and we recommend a fresh conda or venv environment.
-PyTorch is installed first, because the right build depends on the hardware (see
-`pytorch.org <https://pytorch.org/get-started/locally/>`_); for example, the CPU-only
-build:
+This page installs ``mllf`` and checks that the ``mllf`` command works.
 
-.. code-block:: bash
+Requirements
+------------
 
-   conda create -n mllf python=3.10      # or: python -m venv .venv && source .venv/bin/activate
-   conda activate mllf
-   pip install torch --index-url https://download.pytorch.org/whl/cpu
+* Linux with Python 3.10 or newer.
+* PyTorch, in the build that matches your hardware (installed in step 2).
+* For running simulations: CHARMM with pyCHARMM, and a Slurm cluster to submit the
+  simulations to. ``pip`` installs neither. Each simulation job loads CHARMM through the
+  ``module`` and ``setup`` settings of the config's ``slurm:`` block
+  (:ref:`Launching Simulations`).
+* The CHARMM36 topology and parameter files, which each system's simulation script reads.
+  The minimal example's script reads them from the directory in ``CHARMM_TOPPAR``
+  (:doc:`running`).
 
-Then install ``mllf`` from a clone of the repository:
+Installing
+----------
 
-.. code-block:: bash
+1. Create a fresh environment:
 
-   git clone https://github.com/pbowling/mllf.git
-   cd mllf
-   pip install -e ".[analysis]"          # the extra adds the figures of mllf analyze
+   .. code-block:: bash
 
-The ``analysis`` extra adds matplotlib, pandas, scipy and pillow for :doc:`analysis`, and
-``dev`` adds the test and lint tools. Installing puts the ``mllf`` command on the path
-(:doc:`cli`), and ``mllf -h`` lists its subcommands.
+      conda create -n mllf python=3.10
+      conda activate mllf
 
-Simulations need CHARMM with pyCHARMM and a Slurm cluster, neither of which ``pip``
-installs. The workflow loads CHARMM through the ``slurm:`` block's ``module`` and
-``setup`` settings (:ref:`Launching Simulations`). Each system's simulation script also
-reads the CHARMM36 topology and parameter files; the minimal example's script reads them
-from the directory in ``CHARMM_TOPPAR`` (:doc:`running`).
+   A venv works as well (``python -m venv .venv && source .venv/bin/activate``).
 
-The trained model is downloaded separately, from Hugging Face (:doc:`running`).
+2. Install PyTorch. The right build depends on your hardware, so choose it at
+   `pytorch.org <https://pytorch.org/get-started/locally/>`_. For example, the CPU-only
+   build:
 
-Run the tests with:
+   .. code-block:: bash
+
+      pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+3. Install ``mllf`` from a clone of the repository:
+
+   .. code-block:: bash
+
+      git clone https://github.com/pbowling/mllf.git
+      cd mllf
+      pip install -e ".[analysis]"
+
+   The ``analysis`` extra adds matplotlib, pandas, scipy and pillow, which the figures of
+   ``mllf production`` and ``mllf analyze`` need. Leave it out for a smaller install
+   without figures.
+
+4. Check that the command is installed:
+
+   .. code-block:: bash
+
+      mllf --version
+
+   It prints the installed version, for example:
+
+   .. code-block:: text
+
+      mllf 0.1.0
+
+   ``mllf -h`` lists the subcommands (:doc:`cli`).
+
+The trained model is downloaded separately, from Hugging Face (:doc:`running`). To check
+the whole pipeline, including CHARMM and Slurm, run the minimal example described in
+:ref:`Check the Installation First`.
+
+For Developers
+--------------
+
+The ``dev`` extra adds the test and lint tools. To run the tests:
 
 .. code-block:: bash
 
    pip install -e ".[analysis,dev]"
    python -m pytest tests/ -v
 
-To build the documentation locally, see ``docs/README.md``.
+To build the documentation locally, see ``docs/README.md`` in the repository.

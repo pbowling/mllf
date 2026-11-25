@@ -11,6 +11,7 @@
       apply_pair_offsets
       barrier_trapped_c_targets
       cap_quadratic
+      clamp_bias_bounds
       combo_node_labels
       depth_config
       depth_end_hindsight

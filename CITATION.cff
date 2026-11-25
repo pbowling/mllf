@@ -1,13 +1,16 @@
 cff-version: 1.2.0
 message: "If you use mllf in your research, please cite it as below."
 type: software
-title: "mllf: machine-learned bias coefficients for multisite lambda dynamics"
+title: "mllf: machine-learned landscape flattening for multisite lambda dynamics"
 abstract: "Machine-learned bias coefficients for multisite lambda dynamics"
 authors:
   - family-names: Bowling
     given-names: Paige E.
     email: pbowling@umich.edu
     orcid: "https://orcid.org/0000-0001-7709-9350"
+  - family-names: Brooks
+    given-names: Charles L.
+    name-suffix: III
 version: 0.1.0
 license: MIT
 repository-code: "https://github.com/pbowling/mllf"

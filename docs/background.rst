@@ -1,14 +1,17 @@
 Background
 ==========
 
+This page explains how multisite λ-dynamics estimates free energies, why it needs a bias
+potential, and what finding that bias costs.
+
 Multisite λ-Dynamics
 --------------------
 
 Alchemical free-energy calculations are a standard way to rank chemical modifications
-before synthesis :cite:`DuaLupWan20, GapMicSee16`. Free Energy Perturbation :cite:`Zwa54`
-and Thermodynamic Integration :cite:`Kir35` evaluate one perturbation at a time, which
-becomes the bottleneck when ligands must be assessed across many modifications or many
-protein variants.
+before synthesis :cite:`DuaLupWan20, GapMicSee16`. Free Energy Perturbation (FEP)
+:cite:`Zwa54` and Thermodynamic Integration (TI) :cite:`Kir35` evaluate one perturbation
+at a time, which becomes the bottleneck when ligands must be assessed across many
+modifications or many protein variants.
 
 Multisite λ-dynamics (:math:`\mathrm{MS}\lambda\mathrm{D}`) instead gives each
 substituent at each site a dynamic λ coordinate, so a single simulation samples many
@@ -30,47 +33,51 @@ Bias Potentials
 
 Sampling is made uniform with a bias potential :math:`U_{bias}` that flattens the
 alchemical landscape. It has a linear term and three nonlinear terms
-:cite:`HayArmVil17, HayVilBro18`, each correcting a different feature of that landscape:
+:cite:`HayArmVil17, HayVilBro18`, each correcting a different feature of that landscape.
+The letter after each name is the term's key in a variables file.
 
-* **Linear (b)** offsets each substituent's free energy so that every substituent at a
-  site is equally populated:
+Linear (``b``)
+   Offsets each substituent's free energy so that every substituent at a site is equally
+   populated.
 
-  .. math::
+   .. math::
 
-     U_{\text{linear}} = \sum_{s}^{M} \sum_{i}^{N_s} \phi_{si} \lambda_{si}
+      U_{\text{linear}} = \sum_{s}^{M} \sum_{i}^{N_s} \phi_{si} \lambda_{si}
 
-* **Quadratic (c)** lowers the barrier between two substituents, which is largest at the
-  midpoint of λ:
+Quadratic (``c``)
+   Lowers the barrier between two substituents, which is largest at the midpoint of λ.
 
-  .. math::
+   .. math::
 
-     U_{\text{quad}} = \sum_{s}^{M} \sum_{i}^{N_s} \sum_{t}^{M} \sum_{j}^{N_t} \Psi_{si,tj} \lambda_{si} \lambda_{tj}
+      U_{\text{quad}} = \sum_{s}^{M} \sum_{i}^{N_s} \sum_{t}^{M} \sum_{j}^{N_t} \Psi_{si,tj} \lambda_{si} \lambda_{tj}
 
-* **Skew (x)** corrects an asymmetric barrier, one tilted toward one substituent:
+Skew (``x``)
+   Corrects an asymmetric barrier, one tilted toward one substituent.
 
-  .. math::
+   .. math::
 
-     U_{\text{skew}} = \sum_{s}^{M} \sum_{i}^{N_s} \sum_{t}^{M} \sum_{j}^{N_t} \chi_{si,tj} \lambda_{tj} \left(1 - \exp\left(-\frac{\lambda_{si}}{\sigma}\right)\right)
+      U_{\text{skew}} = \sum_{s}^{M} \sum_{i}^{N_s} \sum_{t}^{M} \sum_{j}^{N_t} \chi_{si,tj} \lambda_{tj} \left(1 - \exp\left(-\frac{\lambda_{si}}{\sigma}\right)\right)
 
-* **End (s)** acts just short of an endpoint, where a substituent appearing or vanishing
-  pays the cost of displacing its surroundings:
+End (``s``)
+   Acts just short of an endpoint, where a substituent appearing or vanishing pays the
+   cost of displacing its surroundings.
 
-  .. math::
+   .. math::
 
-     U_{\text{end}} = \sum_{s}^{M} \sum_{i}^{N_s} \sum_{t}^{M} \sum_{j}^{N_t} \frac{ \omega_{si,tj} \lambda_{si} \lambda_{tj} } {\alpha +  \lambda_{si}}
+      U_{\text{end}} = \sum_{s}^{M} \sum_{i}^{N_s} \sum_{t}^{M} \sum_{j}^{N_t} \frac{ \omega_{si,tj} \lambda_{si} \lambda_{tj} } {\alpha +  \lambda_{si}}
 
-with :math:`\sigma = 0.18` and :math:`\alpha = 0.017`; self-terms (:math:`si = tj`) are
-omitted. Terms with :math:`s \ne t` couple sites and can matter for sampling
+Here :math:`\sigma = 0.18` and :math:`\alpha = 0.017`, and self-terms (:math:`si = tj`)
+are omitted. Terms with :math:`s \ne t` couple sites and can matter for sampling
 :cite:`HayVilBro18`; ``mllf`` predicts the within-site terms only.
 
 Finding the Biases
 ------------------
 
-The biases are system-specific and are assigned before production. Adaptive Landscape
-Flattening (ALF) does this iteratively over serveral different stages :cite:`HayArmVil17, HayVilBro18`. 
-In the first stage, many short runs correct gross errors, typically tens to a few hundred. 
-Then, a smaller number of longer runsare used to refine the biases,
-often 10–20. Only after that should replicate production runs be completed
-to yield the ΔΔG estimates. 
-``mllf`` aims to reduce that cost by predicting the biases from a model trained
-across systems and correcting them with fewer runs (:doc:`cb_setup`, :doc:`workflow`).
+The biases are system-specific and must be found before production. Adaptive Landscape
+Flattening (ALF) finds them iteratively, in stages :cite:`HayArmVil17, HayVilBro18`. In
+the first stage, many short runs (typically tens to a few hundred) correct gross errors.
+A smaller number of longer runs, often 10–20, then refine the biases. Only then do
+replicate production runs give the ΔΔG estimates. Each correction is computed from the
+previous run of the same system, so this cost is paid again for every new system.
+``mllf`` aims to reduce it by predicting the biases from a model trained across systems
+and correcting them with fewer runs (:doc:`cb_setup`, :doc:`workflow`).

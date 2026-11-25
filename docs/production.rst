@@ -1,40 +1,42 @@
 Production Runs
 ===============
 
-Once a system's biases flatten its alchemical landscape, longer simulations with those
-biases fixed give the free energy of each end state. ``mllf production`` runs these
-simulations as independent replicas and estimates the free energies from them, so that
-the biases of different origins (a trained model, an online run or iterative
-flattening) can be compared on the free energies they yield.
+``mllf production`` runs independent replicas of a group with its biases fixed, then
+estimates the free energy of each combination of substituents from them. Use it once a
+group's biases flatten its alchemical landscape, for example the exported biases of a
+group that passed (:doc:`running`). It accepts biases from any source, so biases from the
+trained model, an online run or iterative flattening can be compared on the free energies
+they yield.
 
 .. code-block:: bash
 
-   mllf production run production.yaml          # replicas, then the analysis job
-   mllf production analyze prod/12benz_vac_g1   # again, with other settings
+   mllf production run production.yaml                  # replicas, then the analysis job
+   mllf production analyze production/ligand_solv_group01   # again, with other settings
 
 Running
 -------
 
 A production needs three inputs: a prep directory (``core.pdb``, ``site<i>_sub<j>_pres.rtf``
 and ``_frag.pdb``, ``toppar.str``, ...), a variables file holding the biases and an
-MSLD script such as ``msld_flat.py``. ``combo:`` names a combination directory of an
-online run, which supplies the prep directory, the script and the temperature; only the
-variables file is then needed, for example the ``variables.py`` of a run that passed.
+MSLD script such as ``msld_flat.py``. ``combo:`` names a group's directory from a run of
+:doc:`running` (under the system's ``out_dir``), which supplies the prep directory, the
+script and the temperature, so only the variables file is then needed. This example uses
+the system of :doc:`running` and the biases exported for its group:
 
 .. code-block:: yaml
 
    production:
-     combo: training/simulations_refine_v2_r1/12benz_vac/group01_site1_subs_1_2_3_4_5
-     variables: training/simulations_refine_v2_r1/12benz_vac/group01_site1_subs_1_2_3_4_5/run_012/variables.py
+     combo: runs/ligand_solv/group01_site1_subs_1_2_3_4_5__site2_subs_1_2_3
+     variables: runs/checkpoints/final_biases/ligand_solv/group01_site1_subs_1_2_3_4_5__site2_subs_1_2_3/variables.py
      # or, instead of combo:
-     # prep: training/systems/12benz_vac/prep
-     # script: training/systems/12benz_vac/msld_flat.py
-     out_dir: production/12benz_vac_group01
+     # prep: systems/ligand_solv/prep
+     # script: systems/ligand_solv/msld_flat.py
+     out_dir: production/ligand_solv_group01
      replicas: 5          # independent replicas (default 5)
      ns: 5.0              # production of each replica (default 5 ns)
      # equil_ns: 0.25     # equilibration before it (default: the script's esteps)
    slurm:                 # the simulations (any sbatch option; see mllf.slurm)
-     partition: ada6000
+     partition: gpu
      gres: gpu:1
      time: '12:00:00'
      module: charmm/charmm/c51a1
@@ -56,9 +58,9 @@ config with the ``slurm:`` block serves every system:
 
 .. code-block:: bash
 
-   mllf production run production.yaml --combo SIMS/12benz_vac/group01_site1_subs_1_2_3_4_5 \
-       --variables SIMS/12benz_vac/group01_site1_subs_1_2_3_4_5/run_012/variables.py \
-       --out production/12benz_vac_group01_mllf
+   mllf production run production.yaml --combo runs/ligand_vac/group01_site1_subs_1_2_3_4_5__site2_subs_1_2_3 \
+       --variables runs/checkpoints/final_biases/ligand_vac/group01_site1_subs_1_2_3_4_5__site2_subs_1_2_3/variables.py \
+       --out production/ligand_vac_group01
 
 ``out_dir`` gets one directory per replica, each a complete simulation directory: a
 copy of the prep directory and of the script, an ``info.py`` (the substituents per
@@ -95,7 +97,10 @@ relative to the first combination (substituent 1 at every site), or to the first
 combination with an estimate when that one was never sampled. Two estimators are used,
 the weighted histogram analysis method (WHAM) and a Potts model.
 
-**WHAM.** Frames of every replica are pooled. With one bias set this is the histogram
+WHAM
+~~~~
+
+Frames of every replica are pooled. With one bias set this is the histogram
 above. When replicas ran with different biases, the normalization of each bias set
 comes from binless WHAM over every frame :cite:`KumRosBou92, ShiCho08`, using the full
 bias energy of each frame under each set, and the counts are combined as
@@ -109,7 +114,10 @@ with :math:`n_k(\sigma)` the frames of bias set :math:`k` in :math:`\sigma`,
 :math:`N_k` all frames of set :math:`k`, and :math:`f_k` its dimensionless
 normalization. A combination that was never sampled has no WHAM value.
 
-**Potts model.** With several sites the number of combinations grows as the product of
+Potts Model
+~~~~~~~~~~~
+
+With several sites the number of combinations grows as the product of
 the substituents per site, and most are sampled rarely. A Potts model,
 
 .. math::
@@ -126,6 +134,9 @@ noisy than the histogram and exists for combinations seen rarely or not at all. 
 combination is left out when one of its substituents, or one of its pairs between
 sites, was never sampled. For a single site the model and the histogram are the same
 estimate. The model is fitted only when every replica ran with the same biases.
+
+Uncertainty
+~~~~~~~~~~~
 
 The uncertainty of both is the standard deviation over 50 bootstrap samples of the
 replicas, so it reflects the spread between independent trajectories. With one replica

@@ -8,6 +8,7 @@ mllf.log
 
    .. autosummary::
    
+      console_shows
       log_to_file
       quiet_unimol_tools
       setup_logging
