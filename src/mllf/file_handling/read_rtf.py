@@ -10,6 +10,7 @@ We collect the atom types (third column) and sum the charges (last column).
 Functions:
 - parse_rtf_file(path) -> dict with keys: site, sub, atom_types (list), total_charge (float)
 - parse_rtf_dir(directory) -> dict mapping "site{n}_sub{m}" -> parsed dict
+- read_residue_charges(paths) -> dict mapping residue/patch name -> net charge
 
 """
 
@@ -137,6 +138,32 @@ def parse_rtf_dir(directory: str) -> dict[str, dict[str, object]]:
             key = os.path.splitext(entry)[0]
         results[key] = parsed
     return results
+
+
+RESI_RE = re.compile(r'^\s*(RESI|PRES)\s+(\S+)\s+(-?\d+\.?\d*)', re.IGNORECASE)
+
+
+def read_residue_charges(paths) -> dict[str, float]:
+    """Net charge of every residue and patch in CHARMM topology files.
+
+    Args:
+        paths: RTF or stream files (e.g. top_all36_prot.rtf, toppar_water_ions.str).
+               Files that do not exist are skipped.
+
+    Returns:
+        dict mapping residue or patch name (upper case) to the charge (e) on its
+        RESI or PRES line. The first definition of a name wins, as in CHARMM.
+    """
+    charges: dict[str, float] = {}
+    for path in paths:
+        if not os.path.isfile(path):
+            continue
+        with open(path, errors='replace') as f:
+            for line in f:
+                m = RESI_RE.match(line)
+                if m:
+                    charges.setdefault(m.group(2).upper(), float(m.group(3)))
+    return charges
 
 
 def infer_element_from_cgenff_type(atom_type: str) -> str:

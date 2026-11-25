@@ -65,7 +65,9 @@ The extras are:
 | `analysis` | matplotlib, pandas, scipy and pillow for `mllf analyze`  |
 | `dev`      | pytest, flake8, isort, pre-commit, build and twine       |
 
-**Simulations.** Training and production runs launch MSLD simulations through CHARMM with
+### Simulation requirements
+
+Training and production runs launch MSLD simulations through CHARMM with
 pyCHARMM and submit them with Slurm. Neither is installed by `pip`: the workflow loads
 CHARMM through the `slurm:` block's `module` and `setup` settings, and the minimal
 example reads the CHARMM36 topology and parameter files from `CHARMM_TOPPAR`. See the
@@ -73,32 +75,44 @@ example reads the CHARMM36 topology and parameter files from `CHARMM_TOPPAR`. Se
 
 ## Quick start
 
-Installing puts the `mllf` command on your path. The commands, in pipeline order:
+Installing puts the `mllf` command on your path; `mllf --version` checks it.
 
-```bash
-mllf combos ...                           # combination directories from site/sub files
-mllf collect RUN_DIR -o pretraining/sys   # collect finished MSLD runs
-mllf pretrain --pretraining-dir pretraining/sys --output-dir models/run --config pretrain.yaml
-mllf train workflow.yaml                  # online training (rerun to resume)
-mllf export workflow.yaml --label checkpoints_dir
-mllf production production.yaml           # replicas with fixed biases, then free energies
-mllf analyze ...                          # figures and a report for a model or a run
-mllf cost checkpoints_dir --pretraining-root pretraining
-mllf archive workflow.yaml                # one .tar.gz of combo directories per system
-```
+### Check the installation
 
-`mllf COMMAND -h` lists a command's options, and `-v` / `-q` give more or less output. The
-console shows progress and per-epoch summaries. Every message, including per-combo detail,
-also goes to a log file in the run's output directory (`training.log`, `pretrain.log`).
-
-[`examples/minimal`](examples/minimal) runs the whole pipeline on one system (1,4-benzene in
-water), with the collected runs it pretrains on, and is small enough to check an
-installation end to end:
+[`examples/minimal`](examples/minimal) runs the whole
+pipeline on one system (1,4-benzene in water), with the collected runs it pretrains on.
+Its runs are shortened, so it tests the installation, CHARMM and Slurm rather than the
+biases:
 
 ```bash
 export CHARMM_TOPPAR=/path/to/toppar    # the CHARMM36 topology and parameter files
 sbatch examples/minimal/run_pipeline.sh
 ```
+
+### Run the trained model on your system
+
+Prepare the aligned ligands (mol2 with CGenFF stream files)
+and a CHARMM-ready protein
+([Preparing a System](https://mllf.readthedocs.io/en/latest/preparing.html)):
+
+```bash
+mllf prep ligands --name ligand --protein protein.pdb --out systems
+```
+
+Write a config for both legs and their
+substituent groups
+([Running on Your System](https://mllf.readthedocs.io/en/latest/running.html)), then:
+
+```bash
+mllf train ligand.yaml                    # propose and correct biases until each group passes
+mllf production run production.yaml       # replicas with those biases fixed, then free energies
+```
+
+`mllf COMMAND -h` lists a command's options, and `-v` / `-q` give more or less output.
+Every message, including per-group detail, also goes to a log file in the run's output
+directory (`training.log`). The
+[command-line reference](https://mllf.readthedocs.io/en/latest/cli.html) lists every
+command, including those for training the model yourself.
 
 ## Documentation
 
@@ -136,3 +150,10 @@ If you use `mllf` in your work, please cite:
 ## License
 
 `mllf` is released under the [MIT license](LICENSE).
+
+`mllf prep` follows the common-core search and charge renormalization of
+[msld-py-prep](https://github.com/Vilseck-Lab/msld-py-prep) (Vilseck et al.,
+*J. Chem. Inf. Model.* 2022, 62, 1479–1488), reimplemented here; please cite that paper
+when you use it. It solvates systems with the TIP3P water box from
+[OpenMM](https://github.com/openmm/openmm), included unchanged under the MIT license
+([`src/mllf/prep/data/LICENSE-OpenMM.txt`](src/mllf/prep/data/LICENSE-OpenMM.txt)).

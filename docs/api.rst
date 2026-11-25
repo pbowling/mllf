@@ -12,9 +12,28 @@ For file formats and usage, see :doc:`file_handling`.
    mllf.file_handling.read_bias_coeff
    mllf.file_handling.read_rtf
    mllf.file_handling.read_pdb
+   mllf.file_handling.write_pdb
    mllf.file_handling.write_bias_coeff
    mllf.file_handling.read_output
    mllf.file_handling.generate_combinations
+
+System Preparation
+------------------
+
+For preparing ligands and legs with ``mllf prep``, see :doc:`preparing`.
+
+.. autosummary::
+   :toctree: api
+
+   mllf.prep.ligands
+   mllf.prep.mcs
+   mllf.prep.crn
+   mllf.prep.hybrid
+   mllf.prep.groups
+   mllf.prep.config
+   mllf.prep.protein
+   mllf.prep.solvate
+   mllf.prep.system
 
 Uni-Mol Representation
 -----------------------

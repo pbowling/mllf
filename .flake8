@@ -25,7 +25,9 @@ exclude =
     examples,
     tests/samples,
     # the figure style, kept identical to the author's bowling_style.py
-    src/mllf/analysis/style.py
+    src/mllf/analysis/style.py,
+    # the pyCHARMM script mllf prep copies into each system, not library code
+    src/mllf/prep/templates
 per-file-ignores =
     # Tests are named for the behavior they check; no docstrings needed.
     tests/*: D

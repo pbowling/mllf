@@ -8,36 +8,84 @@ of the pipeline (``python -m mllf`` is the same command):
 
    mllf [-h] [--version] [-v | -q] COMMAND [options]
 
-   combos     generate combination directories from site/sub files
-   collect    collect finished MSLD runs into pretraining records
-   pretrain   behavior-clone the policy on collected runs
-   replay     prebuild the regression replay set of a workflow config
-   scout      scouting runs before a stage, and their summary
-   train      online training from a workflow config
-   export     export production biases from a trained policy
-   production production replicas with fixed biases, and their free energies
-   cost       simulated ns per system: online run vs ALF
-   analyze    figures and a report: pretrained model or online run
-   archive    archive a run's combo directories, one .tar.gz per system
+``mllf COMMAND -h`` lists a command's options.
 
-``mllf COMMAND -h`` lists a command's options. For example:
+Running the Trained Model
+-------------------------
+
+These commands take a system from aligned ligands to production free energies
+(:doc:`preparing`, :doc:`running`, :doc:`production`):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 82
+
+   * - Command
+     - What it does
+   * - ``prep``
+     - Prepares aligned ligands for MSLD: the common core, renormalized charges, and the
+       solvated solvent leg and (with ``--protein``) protein leg.
+   * - ``train``
+     - Proposes and corrects biases for the systems of a config (rerun to resume).
+   * - ``export``
+     - Writes production biases from a trained model. A run of ``train`` exports its own
+       at the end, so use it to export again or, with ``--label``, to record each
+       exported group's confidence.
+   * - ``production``
+     - Runs replicas with fixed biases, then estimates their free energies.
+   * - ``cost``
+     - Reports the simulated nanoseconds per system.
+   * - ``archive``
+     - Packs a run's simulation directories into one ``.tar.gz`` per system.
+
+For example, with the config of :doc:`running`:
+
+.. code-block:: bash
+
+   mllf prep ligands --name ligand --protein protein.pdb --out systems
+   mllf train ligand.yaml
+   mllf cost runs/checkpoints
+   mllf production run production.yaml
+   mllf archive ligand.yaml
+
+Training the Model
+------------------
+
+These commands build and evaluate the model itself (:doc:`workflow`,
+:doc:`cb_pretraining`, :doc:`analysis`):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 82
+
+   * - Command
+     - What it does
+   * - ``combos``
+     - Generates combination directories from site and substituent files.
+   * - ``collect``
+     - Collects finished MSLD runs into pretraining records.
+   * - ``pretrain``
+     - Behavior-clones the policy on collected runs.
+   * - ``replay``
+     - Prebuilds the regression replay set of a workflow config.
+   * - ``scout``
+     - Runs the scouting simulations before a stage, and summarizes them.
+   * - ``analyze``
+     - Draws the figures and writes the report of a pretrained model or an online run.
+
+For example:
 
 .. code-block:: bash
 
    mllf collect previous_runs/14benz_solv --output-dir pretraining/14benz_solv
    mllf pretrain --pretraining-dir pretraining/14benz_solv --output-dir models/14benz \
        --config examples/workflow_pretrain.yaml --bayesian-heads
-   mllf replay online_1.yaml --cache replay_online_1.pt
-   mllf scout online_1.yaml --out scouting/online_1 --wait
-   mllf train examples/minimal/workflow.yaml
-   mllf export online_1.yaml --label checkpoints_online_1
-   mllf production run production.yaml
-   mllf cost checkpoints_online_1 --pretraining-root pretraining
-   mllf analyze online online_1.yaml
+   mllf replay workflow.yaml --cache replay.pt
+   mllf scout workflow.yaml --out scouting --wait
    mllf analyze pretrain models/14benz
-   mllf archive online_1.yaml --remove
+   mllf analyze online workflow.yaml
 
-Output and verbosity
+Output and Verbosity
 --------------------
 
 Each run writes two streams. The console (standard output, and so a SLURM job's output
@@ -68,7 +116,7 @@ logging configuration (``logging.basicConfig(level=logging.INFO)`` shows progres
 ``mllf.log.setup_logging()`` gives the command's console output instead (``-1`` keeps only
 warnings), and ``mllf.log.log_to_file(path)`` records everything in a file.
 
-Older entry points
+Older Entry Points
 ------------------
 
 The module paths used before the ``mllf`` command still work and run the same code:
@@ -79,7 +127,3 @@ The module paths used before the ``mllf`` command still work and run the same co
 * ``python -m mllf.cb.export_biases``: ``mllf export``
 * ``python -m mllf.cb.cost_ledger``: ``mllf cost``
 * ``python -m mllf.file_handling.generate_combinations``: ``mllf combos``
-
-The inline Python in ``training/build_regression_replay.sh`` can become
-``mllf replay "$CONFIG"`` with ``--cache``, ``--manifest``, ``--consensus`` and
-``--keep-online-runs`` in place of the ``REPLAY_*`` variables.

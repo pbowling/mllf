@@ -80,6 +80,11 @@ version = {attr = "mllf.__version__"}
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+# mllf prep: OpenMM's TIP3P water box (MIT, with its license), the periodic image
+# file and the pyCHARMM simulation template.
+"mllf.prep" = ["data/*", "templates/*"]
+
 [tool.pytest.ini_options]
 minversion = "7.0"
 addopts = "-q -ra --strict-markers"
@@ -93,7 +98,10 @@ line_length = 99
 known_first_party = ["mllf"]
 src_paths = ["src", "tests"]
 extend_skip = ["examples", "tests/samples"]
-extend_skip_glob = ["src/mllf/analysis/style.py"]   # the author's bowling_style.py, unchanged
+extend_skip_glob = [
+    "src/mllf/analysis/style.py",      # the author's bowling_style.py, unchanged
+    "src/mllf/prep/templates/*",       # pyCHARMM script copied into each system
+]
 lines_after_imports = 2
 
 # flake8 does not read pyproject.toml; its settings are in .flake8.

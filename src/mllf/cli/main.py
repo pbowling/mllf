@@ -18,6 +18,7 @@ from mllf.log import setup_logging
 
 # command -> (module, one-line help); in pipeline order
 COMMANDS = {
+    'prep': ('mllf.cli.prep', 'prepare aligned ligands for MSLD'),
     'combos': ('mllf.cli.combos', 'generate combination directories from site/sub files'),
     'collect': ('mllf.cli.collect_pretraining_data',
                 'collect finished MSLD runs into pretraining records'),

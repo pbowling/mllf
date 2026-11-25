@@ -1,0 +1,426 @@
+"""mllf prep: common core, charge renormalization, solvation, ions and legs.
+
+The 14benz checks compare against msld-py-prep's output for the same ligands:
+tests/samples/prep/14benz_MCS_for_MSLD.txt (its common-core search) and
+examples/minimal/14benz/prep (its build, used by the minimal example).
+"""
+import re
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from mllf.file_handling.read_pdb import parse_pdb_records
+from mllf.file_handling.read_rtf import read_residue_charges
+from mllf.file_handling.write_pdb import translate_pdb, write_pdb
+from mllf.prep import protein as prot
+from mllf.prep import solvate as solv
+from mllf.prep.config import starter_config
+from mllf.prep.crn import MICRO, renormalize
+from mllf.prep.groups import describe, make_groups
+from mllf.prep.hybrid import write_build
+from mllf.prep.ligands import ligand_names, read_ligands
+from mllf.prep.mcs import find_partition, ligand_substituents, read_mcs, write_mcs
+from mllf.prep.system import write_leg
+
+
+ROOT = Path(__file__).resolve().parents[1]
+LIGANDS = ROOT / 'examples' / 'minimal' / 'ligands'
+PY_PREP_BUILD = ROOT / 'examples' / 'minimal' / '14benz' / 'prep'
+PY_PREP_MCS = ROOT / 'tests' / 'samples' / 'prep' / '14benz_MCS_for_MSLD.txt'
+
+
+@pytest.fixture(scope='module')
+def benz():
+    """The 14benz ligands, their partition and hybrid ligand."""
+    ligands = read_ligands(LIGANDS, ligand_names(LIGANDS))
+    partition = find_partition(ligands)
+    return ligands, partition, renormalize(ligands, partition)
+
+
+def _rtf_atoms(path):
+    out = {}
+    for line in Path(path).read_text().splitlines():
+        if line.startswith('ATOM'):
+            _, name, atom_type, q = line.split()[:4]
+            out[name] = (atom_type, float(q))
+    return out
+
+
+def _rtf_bonds(path):
+    return {frozenset(line.split()[1:3]) for line in Path(path).read_text().splitlines()
+            if line.startswith('BOND')}
+
+
+# Common core and substituents
+
+def test_14benz_partition_matches_msld_py_prep(benz):
+    _, partition, _ = benz
+    expected = read_mcs(PY_PREP_MCS)
+    assert partition.reference == expected.reference == '11'
+    assert partition.nsubs == expected.nsubs == [6, 5]
+    assert partition.core == expected.core
+    assert partition.anchors == expected.anchors
+    assert partition.sites == expected.sites
+
+
+def test_mcs_file_round_trips(benz, tmp_path):
+    _, partition, _ = benz
+    write_mcs(partition, tmp_path / 'mcs.txt')
+    again = read_mcs(tmp_path / 'mcs.txt')
+    assert (again.reference, again.core, again.anchors, again.sites) == (
+        partition.reference, partition.core, partition.anchors, partition.sites)
+
+
+def test_unaligned_ligands_share_no_core():
+    ligands = read_ligands(LIGANDS, ['11', '12'])
+    for a in ligands[1].xyz:
+        ligands[1].xyz[a] = ligands[1].xyz[a] + 5.0
+    with pytest.raises(ValueError, match='aligned'):
+        find_partition(ligands)
+
+
+def test_edited_topology_without_prm_takes_parameters_from_the_stream_file(tmp_path):
+    import shutil
+    shutil.copy(LIGANDS / '22.mol2', tmp_path)
+    text = (LIGANDS / '22.str').read_text()
+    text = text.replace('BONDS\n', 'BONDS\nCG2R61 OG311   334.30     1.4110 ! test\n', 1)
+    (tmp_path / '22.str').write_text(text)
+    rtf = text.split('read rtf card append', 1)[1].split('\nEND', 1)[0]
+    (tmp_path / '22.rtf').write_text(rtf.replace('0.108', '0.109'))   # an edited charge
+    lig = read_ligands(tmp_path, ['22'])[0]
+    assert lig.charge['C5'] == pytest.approx(0.109)                  # topology from NAME.rtf
+    assert lig.parameters.bonds[('CG2R61', 'OG311')] == '334.30 1.4110'   # from NAME.str
+
+
+# Charge renormalization and build files
+
+def test_every_end_state_has_the_ligand_net_charge(benz):
+    _, _, hybrid = benz
+    core = sum(hybrid.core_charge.values())
+    for site in hybrid.sites:
+        totals = {sum(sub.charge.values()) for sub in site}
+        assert len(totals) == 1            # all substituents of a site carry one charge
+    assert core + sum(sum(site[0].charge.values()) for site in hybrid.sites) == 0
+
+
+def test_14benz_build_matches_msld_py_prep(benz, tmp_path):
+    _, _, hybrid = benz
+    write_build(hybrid, tmp_path)
+    files = ['core.rtf'] + sorted(p.name for p in PY_PREP_BUILD.glob('site*_pres.rtf'))
+    for name in files:
+        ours, theirs = _rtf_atoms(tmp_path / name), _rtf_atoms(PY_PREP_BUILD / name)
+        assert ours.keys() == theirs.keys(), name
+        for atom, (atom_type, q) in theirs.items():
+            assert ours[atom][0] == atom_type
+            # msld-py-prep sums 1e-6 steps in floating point; allow one step
+            assert ours[atom][1] == pytest.approx(q, abs=1.5e-6), (name, atom)
+        assert _rtf_bonds(tmp_path / name) == _rtf_bonds(PY_PREP_BUILD / name), name
+    for pdb in ['core.pdb'] + sorted(p.name for p in PY_PREP_BUILD.glob('site*_frag.pdb')):
+        ours = {r['name']: r['xyz'] for r in parse_pdb_records(tmp_path / pdb)}
+        theirs = {r['name']: r['xyz'] for r in parse_pdb_records(PY_PREP_BUILD / pdb)}
+        assert ours.keys() == theirs.keys(), pdb
+        for atom in theirs:
+            np.testing.assert_allclose(ours[atom], theirs[atom], atol=1e-3)
+
+
+def test_pres_lines_keep_the_patch_names_mllf_renumbers(benz, tmp_path):
+    _, _, hybrid = benz
+    write_build(hybrid, tmp_path)
+    first = next(line for line in (tmp_path / 'site2_sub3_pres.rtf').read_text().splitlines()
+                 if line.startswith('PRES'))
+    assert first.split()[1] == 'p2_3'
+
+
+def test_charged_substituent_keeps_its_integer_charge(benz):
+    _, partition, _ = benz
+    ligands = read_ligands(LIGANDS, ligand_names(LIGANDS))
+    by_name = {g.name: g for g in ligands}
+    # ligand 12 (site 2, substituent 2) made +1: one more unit on its oxygen
+    by_name['12'].charge['O103'] += 1.0
+    by_name['12'].net_charge = 1.0
+    hybrid = renormalize(ligands, partition)
+    assert hybrid.charge_changing()
+    totals = [sum(sub.charge.values()) for sub in hybrid.sites[1]]
+    assert totals[1] - totals[0] == MICRO
+    assert len({t - MICRO * round(t / MICRO) for t in totals}) == 1
+    assert hybrid.net_charge() == pytest.approx(0.0)       # the reference end state
+
+
+# Groups
+
+def test_each_ligand_maps_to_its_substituents(benz):
+    ligands, partition, _ = benz
+    compounds = ligand_substituents(ligands, partition)
+    assert compounds['11'] == {1: 1, 2: 1}          # the reference ligand
+    assert compounds['12'] == {1: 1, 2: 2}          # site 2 substituent 2
+    assert compounds['26'] == {1: 6, 2: 1}
+    assert len(compounds) == 11
+
+
+def test_14benz_classes(benz):
+    _, _, hybrid = benz
+    info = describe(hybrid)
+    by_ligand = {(i.site, i.ligand): i.label for i in info.values()}
+    assert by_ligand[(1, '26')] == 'ring'           # phenyl
+    assert by_ligand[(2, '13')] == 'small'          # methyl
+    assert by_ligand[(1, '24')] == 'carbonyl'       # formyl
+
+
+def test_groups_cover_every_compound_within_the_site_limit(benz):
+    ligands, partition, hybrid = benz
+    compounds = ligand_substituents(ligands, partition)
+    for cap in (3, 6):
+        grouping = make_groups(hybrid, compounds, cap)
+        for group in grouping.groups:
+            assert all(len(subs) <= cap for subs in group.values())
+            assert all(subs[0] == 1 for subs in group.values())     # neutral: reference first
+        for name, combo in compounds.items():
+            assert any(all(combo[s] in g.get(s, [1]) for s in combo)
+                       for g in grouping.groups), name
+
+
+def test_series_that_fits_runs_as_one_group(benz):
+    ligands, partition, hybrid = benz
+    grouping = make_groups(hybrid, ligand_substituents(ligands, partition))   # 6 per site
+    assert grouping.groups == [{1: [1, 2, 3, 4, 5, 6], 2: [1, 2, 3, 4, 5]}]
+
+
+def test_crowded_sites_split_into_the_fewest_groups(benz):
+    ligands, partition, hybrid = benz
+    grouping = make_groups(hybrid, ligand_substituents(ligands, partition), max_per_site=4)
+    # site 1 (5 others) needs two lists of 3, site 2 (4 others) two of 2: two groups, not four
+    assert len(grouping.groups) == 2
+    sizes = describe(hybrid)
+    first = [sizes[(1, m)].size for m in grouping.groups[0][1][1:]]
+    second = [sizes[(1, m)].size for m in grouping.groups[1][1][1:]]
+    assert max(first) <= min(second)                  # cut by size
+
+
+def test_compound_varying_at_two_sites_runs_both_sites_together(benz):
+    ligands, partition, hybrid = benz
+    compounds = ligand_substituents(ligands, partition)
+    compounds['two_site'] = {1: 3, 2: 4}
+    grouping = make_groups(hybrid, compounds)
+    assert any(3 in g.get(1, []) and 4 in g.get(2, []) for g in grouping.groups)
+
+
+def test_charged_substituent_gets_a_charge_changing_pair(benz):
+    _, partition, _ = benz
+    ligands = read_ligands(LIGANDS, ligand_names(LIGANDS))
+    by_name = {g.name: g for g in ligands}
+    by_name['12'].charge['O103'] += 1.0
+    by_name['12'].net_charge = 1.0
+    hybrid = renormalize(ligands, partition)
+    grouping = make_groups(hybrid, ligand_substituents(ligands, partition))
+    pair = grouping.groups[grouping.labels.index(
+        next(lab for lab in grouping.labels if 'charge-changing' in lab))]
+    assert pair == {2: [1, 2]}
+    assert not any(2 in g.get(2, []) for g in grouping.groups if g != pair)
+
+
+def test_starter_config_resolves_in_the_workflow(benz, tmp_path):
+    import yaml
+
+    from mllf.file_handling.combo_sets import build_combo_sets
+    ligands, partition, hybrid = benz
+    grouping = make_groups(hybrid, ligand_substituents(ligands, partition))
+    text = starter_config([('benz_solv', 'systems/benz_solv', 'solv'),
+                           ('benz_prot', 'systems/benz_prot', 'protein')], grouping)
+    cfg = yaml.safe_load(text)
+    assert [s['solvent_state'] for s in cfg['systems']] == ['solv', 'protein']
+    sets, _ = build_combo_sets({**cfg['systems'][0], 'out_dir': str(tmp_path)})
+    assert len(sets['groups']) == len(grouping.groups)
+    assert sets['no_pairs'] == []
+
+
+# Solvation and ions
+
+def test_pme_grid_is_even_5_smooth_and_covers_the_box():
+    for edge, grid in [(32.964, 36), (26.6, 30), (39.0, 40), (43.0, 48), (92.0, 96)]:
+        assert solv.pme_grid(edge) == grid
+
+
+def test_box_edge_pads_the_widest_extent():
+    xyz = np.array([[0.0, 0.0, 0.0], [10.0, 4.0, 2.0]])
+    assert solv.box_edge(xyz, 12.0) == pytest.approx(34.0)
+
+
+def test_tiled_water_has_liquid_density_and_no_clashes_across_faces():
+    edge = 40.0
+    waters = solv.solvate(np.zeros((0, 3)), edge)
+    oxygens = waters[:, 0]
+    assert np.all(np.abs(oxygens) <= edge / 2)
+    # the OpenMM tile holds 895 waters in 30^3 A^3; the waters removed across the
+    # faces cost at most 5% of that in a 40 A box
+    assert len(waters) / edge ** 3 == pytest.approx(895 / 30.0 ** 3, rel=0.05)
+    d = oxygens[:, None, :] - oxygens[None, :, :]
+    d -= edge * np.round(d / edge)
+    r = np.sqrt((d * d).sum(axis=2)) + np.eye(len(oxygens)) * 10
+    assert r.min() >= solv.MIN_WATER_OO_A
+
+
+def test_waters_keep_clear_of_the_solute():
+    solute = np.array([[0.0, 0.0, 0.0], [1.5, 0.0, 0.0], [3.0, 0.5, 0.0]])
+    waters = solv.solvate(solute, 30.0, clearance_a=2.8)
+    d = waters[:, 0, None, :] - solute[None, :, :]
+    assert np.sqrt((d * d).sum(axis=2)).min() >= 2.8
+
+
+def test_box_smaller_than_twice_the_cutoff_is_refused():
+    with pytest.raises(ValueError, match='padding'):
+        solv.solvate(np.zeros((1, 3)), 20.0)
+
+
+@pytest.mark.parametrize('charge, waters, salt, expected', [
+    (0.0, 1000, 0.0, (0, 0)),
+    (3.0, 1000, 0.0, (0, 3)),          # positive protein: chlorides
+    (-2.0, 1000, 0.0, (2, 0)),
+    (0.0, 5550, 0.15, (15, 15)),       # 0.15 M with 5550 waters (100 L of 55.5 M water)
+    (-1.0, 5550, 0.15, (16, 15)),
+])
+def test_ion_counts_neutralize_and_add_salt(charge, waters, salt, expected):
+    assert solv.ion_counts(charge, waters, salt) == expected
+
+
+def test_fractional_net_charge_is_refused():
+    with pytest.raises(ValueError, match='not an integer'):
+        solv.ion_counts(0.4, 1000)
+
+
+def test_ions_replace_waters_away_from_the_solute_and_each_other():
+    edge = 36.0
+    solute = np.zeros((1, 3))
+    waters = solv.solvate(solute, edge)
+    kept, cat, an = solv.place_ions(waters, solute, 3, 2, edge, np.random.default_rng(7))
+    assert len(kept) == len(waters) - 5
+    ions = np.vstack([cat, an])
+    assert np.linalg.norm(ions, axis=1).min() >= solv.ION_MIN_DISTANCE_A
+    d = ions[:, None, :] - ions[None, :, :]
+    d -= edge * np.round(d / edge)
+    assert (np.sqrt((d * d).sum(axis=2)) + np.eye(5) * 99).min() >= solv.ION_MIN_DISTANCE_A
+    again = solv.place_ions(waters, solute, 3, 2, edge, np.random.default_rng(7))
+    np.testing.assert_array_equal(again[1], cat)
+
+
+# Protein segments
+
+def _peptide(path, gap_a=1.33, segid='PROA'):
+    """Three residues (LYS, GLY, ASP) along x; ``gap_a`` between the second and third."""
+    records, x = [], 0.0
+    for i, res in enumerate(['LYS', 'GLY', 'ASP'], start=1):
+        if i == 3:
+            x += gap_a - 1.33
+        for name, dx in [('N', 0.0), ('CA', 1.46), ('C', 2.5)]:
+            records.append((name, res, i, segid, np.array([x + dx, 0.0, 0.0])))
+        x += 2.5 + 1.33
+    write_pdb(path, records)
+
+
+TOPOLOGY = """\
+RESI LYS 1.00
+RESI GLY 0.00
+RESI ASP -1.00
+PRES NTER 1.00 ! standard N-terminus
+PRES GLYP 1.00
+PRES CTER -1.00
+PRES ACE 0.00
+PRES CT3 0.00
+"""
+
+
+def test_protein_charge_includes_terminal_patches(tmp_path):
+    _peptide(tmp_path / 'p.pdb')
+    (tmp_path / 'top.rtf').write_text(TOPOLOGY)
+    charges = read_residue_charges([tmp_path / 'top.rtf'])
+    segments = prot.split_segments(parse_pdb_records(tmp_path / 'p.pdb'))
+    assert prot.segment_patches(segments['PROA'], 'charged') == ('NTER', 'CTER')
+    assert prot.net_charge(segments, charges, 'charged') == pytest.approx(0.0)
+    assert prot.net_charge(segments, charges, 'capped') == pytest.approx(0.0)
+    charges.pop('ASP')
+    with pytest.raises(ValueError, match='ASP'):
+        prot.net_charge(segments, charges)
+
+
+def test_chain_break_is_found(tmp_path):
+    _peptide(tmp_path / 'p.pdb', gap_a=6.0)
+    records = parse_pdb_records(tmp_path / 'p.pdb')
+    assert [(a, b) for a, b, _ in prot.chain_breaks(records)] == [('2', '3')]
+
+
+def test_translate_pdb_moves_only_the_coordinates(tmp_path):
+    src = tmp_path / 'a.pdb'
+    src.write_text('REMARK x\nATOM      1  CA  GLY A   7A      1.000   2.000   3.000'
+                   '  1.00  0.00      PROA\nEND\n')
+    translate_pdb(src, tmp_path / 'b.pdb', [1.0, -2.0, 0.5])
+    a, b = src.read_text().splitlines(), (tmp_path / 'b.pdb').read_text().splitlines()
+    assert b[1][:30] == a[1][:30] and b[1][54:] == a[1][54:]
+    assert b[1][30:54] == '   2.000   0.000   3.500'
+
+
+# Legs
+
+def _box_lines(script):
+    return (re.search(r'(?m)^box = (.*)$', script).group(1),
+            re.search(r'(?m)^pmegrid = (.*)$', script).group(1))
+
+
+def test_solvent_leg_is_centered_solvated_and_complete(tmp_path):
+    summary = write_leg(PY_PREP_BUILD, tmp_path / 'benz_solv', 'benz', [6, 5], 0.0)
+    prep = tmp_path / 'benz_solv' / 'prep'
+    for f in ['core.rtf', 'core.pdb', 'full_ligand.prm', 'site2_sub5_frag.pdb',
+              'site1_sub6_pres.rtf', 'solvent.pdb', 'segments.txt', 'cubic.xtl',
+              'alf_info.py', 'segments/wt00.pdb']:
+        assert (prep / f).is_file(), f
+    assert not (prep / 'segments' / 'ions.pdb').exists()     # neutral ligand
+    box, grid = _box_lines((tmp_path / 'benz_solv' / 'msld_flat.py').read_text())
+    assert float(box) == pytest.approx(summary['box_a']) and int(grid) == summary['pmegrid']
+    # core and fragments move together: same shift as msld-py-prep's coordinates
+    shift = np.array(summary['shift_a'])
+    moved = {r['name']: r['xyz'] for r in parse_pdb_records(prep / 'site1_sub2_frag.pdb')}
+    for r in parse_pdb_records(PY_PREP_BUILD / 'site1_sub2_frag.pdb'):
+        np.testing.assert_allclose(moved[r['name']], r['xyz'] + shift, atol=2e-3)
+    assert 'alf_info' in (prep / 'alf_info.py').read_text()
+
+
+def test_protein_leg_adds_counter_ions_and_refuses_wrong_frames(tmp_path):
+    core = np.array([r['xyz'] for r in parse_pdb_records(PY_PREP_BUILD / 'core.pdb')])
+    # a lysine-rich strand 4 A from the ligand: +3 from lysines, +1 N-terminus, -1 C-terminus
+    records = []
+    for i in range(3):
+        for name, dx in [('N', 0.0), ('CA', 1.46), ('C', 2.5)]:
+            records.append((name, 'LYS', i + 1, 'PROA',
+                            core.mean(axis=0) + [4.0, i * 3.83 + dx - 6, 0.0]))
+    write_pdb(tmp_path / 'p.pdb', records)
+    (tmp_path / 'top.rtf').write_text(TOPOLOGY)
+    (tmp_path / 'top_all36_prot.rtf').write_text(TOPOLOGY)
+    summary = write_leg(PY_PREP_BUILD, tmp_path / 'benz_prot', 'benz', [6, 5], 0.0,
+                        protein_pdb=tmp_path / 'p.pdb', toppar=tmp_path)
+    assert summary['protein_charge'] == pytest.approx(3.0)
+    assert summary['anions'] == {'CLA': 3}
+    prep = tmp_path / 'benz_prot' / 'prep'
+    segs = (prep / 'segments.txt').read_text()
+    assert 'PROA prep/segments/proa.pdb NTER CTER protein' in segs
+    assert 'IONS prep/segments/ions.pdb NONE NONE ions' in segs
+    assert (prep / 'protein.pdb').is_file()
+    # the same protein 30 A away: not in the ligand's frame
+    far = [(n, r, i, s, xyz + 30.0) for n, r, i, s, xyz in records]
+    write_pdb(tmp_path / 'far.pdb', far)
+    with pytest.raises(ValueError, match='coordinate frame'):
+        write_leg(PY_PREP_BUILD, tmp_path / 'x_prot', 'benz', [6, 5], 0.0,
+                  protein_pdb=tmp_path / 'far.pdb', toppar=tmp_path)
+
+
+def test_prep_command_writes_build_and_solvent_leg(tmp_path):
+    from mllf.cli.main import main
+    assert main(['prep', str(LIGANDS), '--name', 'benz', '--out', str(tmp_path)]) == 0
+    assert (tmp_path / 'benz_build' / 'MCS_for_MSLD.txt').is_file()
+    assert (tmp_path / 'benz_solv' / 'msld_flat.py').is_file()
+    assert not (tmp_path / 'benz_prot').exists()
+    assert (tmp_path / 'benz_build' / 'groups.txt').is_file()
+    assert 'benz_solv' in (tmp_path / 'benz_workflow.yaml').read_text()
+    total = 0
+    for p in (tmp_path / 'benz_solv' / 'prep').glob('*.rtf'):
+        if p.name == 'core.rtf' or '_sub1_' in p.name:
+            total += sum(q for _, q in _rtf_atoms(p).values())
+    assert total == pytest.approx(0.0, abs=1e-9 + 1 / MICRO)

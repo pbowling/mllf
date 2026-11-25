@@ -8,23 +8,27 @@ combinations of these files are generated is described in :doc:`workflow`.
 Preparing Fragments
 -------------------
 
-The RTF and PDB fragments come from
-`msld-py-prep <https://github.com/Vilseck-Lab/msld-py-prep>`_, which aligns the ligands,
-finds their maximum common substructure, renormalizes charges and writes the core and
-per-site substituent files. Charge renormalization gives every substituent at a site
-identical atom types and similar charges for corresponding atoms, with the total equal to
-the ligand's charge, so λ can move smoothly between chemically different substituents
-(Vilseck et al., *J. Chem. Inf. Model.* 2022, 62, 1479–1488).
+``mllf prep`` (:doc:`preparing`, :mod:`mllf.prep`) writes the RTF and PDB fragments from
+aligned ligands: it finds their maximum common substructure, renormalizes charges and
+writes the core and per-site substituent files, following
+`msld-py-prep <https://github.com/Vilseck-Lab/msld-py-prep>`_. Charge renormalization
+gives every substituent at a site the same total charge, with the hybrid's total equal
+to the ligand's charge, so λ can move smoothly between chemically different substituents
+(Vilseck et al., *J. Chem. Inf. Model.* 2022, 62, 1479–1488). Files written by
+msld-py-prep itself are read the same way.
 
 Before using the files, check:
 
-* **Charge changes.** msld-py-prep flags renormalization changes above 5%. If one
-  appears, move the problematic core atoms into the fragment definitions
-  (``MCS_for_MSLD.txt``).
-* **Total charge.** Core plus all site charges should equal the ligand's charge.
+* **Charge changes.** ``crn_report.txt`` in the build directory lists each substituent's
+  charge before and after renormalization. If a substituent changes a lot, move the
+  core atoms whose charges differ across the series into the fragment definitions
+  (``MCS_for_MSLD.txt``) and run ``mllf prep`` again.
+* **Total charge.** Core plus one substituent per site should equal the ligand's charge;
+  ``mllf prep`` reports it (``net charge``) for the reference end state.
 * **Chiral groups.** MCS can merge chiral atoms. Rename their atom types temporarily
   before the MCS search, then restore them.
-* **Assignment.** Inspect the core/fragment split visually (``vis_check.py`` in PyMOL).
+* **Assignment.** Inspect the core/fragment split visually, for example by loading the
+  build's ``core.pdb`` and ``site*_frag.pdb`` together in PyMOL.
 
 Lone pairs (``LP`` atom types) are virtual sites; the RTF parser drops them.
 

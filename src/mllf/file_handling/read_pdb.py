@@ -5,6 +5,7 @@ Handles non-standard PDB formats where atom names encode element symbols (e.g., 
 
 Functions:
 - parse_pdb_file(path) -> tuple: (coordinates, elements)
+- parse_pdb_records(path) -> list: per-atom name, resname, resid, segid, xyz (CHARMM columns)
 - extract_site_number(pdb_path) -> int: extract site number from filename
 - find_duplicate_atoms(coords1, coords2, tolerance) -> list: indices of duplicates in coords2
 - remove_duplicate_atoms(coords, elements, core_coords) -> tuple: filtered (coords, elements)
@@ -242,6 +243,40 @@ def parse_pdb_file(
         raise ValueError(error_msg)
 
     return coordinates, elements
+
+
+def parse_pdb_records(pdb_path) -> list[dict]:
+    """Read the ATOM and HETATM records of a CHARMM-style PDB file by column.
+
+    Unlike :func:`parse_pdb_file`, this keeps what CHARMM needs to rebuild the
+    structure: atom and residue names, residue numbers and segment IDs (CHARMM
+    residue names may be four characters, columns 18-21; segment IDs are in
+    columns 73-76).
+
+    Args:
+        pdb_path: Path to the PDB file.
+
+    Returns:
+        One dict per atom, in file order, with 'name', 'resname', 'resid' (str,
+        including any insertion code), 'segid' and 'xyz' (np.ndarray, Angstrom).
+
+    Raises:
+        ValueError: If the file has no atoms.
+    """
+    records = []
+    for line in Path(pdb_path).read_text().splitlines():
+        if not line.startswith(('ATOM', 'HETATM')):
+            continue
+        records.append({
+            'name': line[12:16].strip(),
+            'resname': line[17:21].strip(),
+            'resid': line[22:27].strip(),
+            'segid': line[72:76].strip(),
+            'xyz': np.array([float(line[30:38]), float(line[38:46]), float(line[46:54])]),
+        })
+    if not records:
+        raise ValueError(f'{pdb_path}: no ATOM or HETATM records')
+    return records
 
 
 def extract_site_number(pdb_path: str) -> int | None:

@@ -1,4 +1,4 @@
-mllf.file\_handling.read\_pdb
+﻿mllf.file\_handling.read\_pdb
 =============================
 
 .. automodule:: mllf.file_handling.read_pdb
@@ -16,5 +16,6 @@ mllf.file\_handling.read\_pdb
       find_reference_subs_from_other_sites
       parse_pdb_dir
       parse_pdb_file
+      parse_pdb_records
       remove_duplicate_atoms
    

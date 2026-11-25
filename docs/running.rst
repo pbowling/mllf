@@ -1,7 +1,7 @@
 Running on Your System
 ======================
 
-This page takes a new system from prepared fragment files to production biases with the
+This page takes a new system from its prepared legs to production biases with the
 trained model. The model proposes biases for every pair of substituents, each simulation
 corrects those proposals, and the run ends when every substituent group you will simulate
 in production samples all of its endpoints. :doc:`cb_setup` explains how the
@@ -11,12 +11,12 @@ What You Need
 -------------
 
 * ``mllf`` installed, CHARMM with pyCHARMM, and a Slurm cluster (:doc:`installation`).
-* **The trained model** (below).
-* **The system**, prepared for MSLD: fragment files for every substituent
+* The trained model (below).
+* The system, prepared for MSLD: for each leg, fragment files for every substituent
   (``site{N}_sub{M}_pres.rtf`` and ``site{N}_sub{M}_frag.pdb``), the core (``core.rtf``,
-  ``core.pdb``) and a simulation script, ``msld_flat.py``. ``msld-py-prep``
-  (https://github.com/Vilseck-Lab/msld-py-prep) writes these files, and
-  ``examples/minimal/14benz/`` is a complete example (:doc:`file_handling`).
+  ``core.pdb``), the environment and a simulation script, ``msld_flat.py``.
+  ``mllf prep`` writes the solvent and protein legs from aligned ligands
+  (:doc:`preparing`), and ``examples/minimal/14benz/`` is a complete solvent leg.
 
 The Model
 ~~~~~~~~~
@@ -25,6 +25,8 @@ The trained model will be released on Hugging Face as a checkpoint,
 ``best_policy_bayesian.pt``, with its ``pretrain_metadata.json``, which records the inputs
 it was trained on. The run checks your config against that file, so keep the two files in
 one directory and leave the ``unimol:`` settings at their defaults, which are the model's.
+
+.. _Check the Installation First:
 
 Check the Installation First
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -47,8 +49,9 @@ the installation rather than the biases. Outputs and a log per step go to
 Preparing the System
 --------------------
 
-Put the fragment files in ``prep/`` and ``msld_flat.py`` beside it, and set the system's
-``input_dir`` to that directory, not to ``prep/``. For each simulation,
+``mllf prep`` writes each leg ready to use (:doc:`preparing`). To bring files prepared
+another way, put the fragment files in ``prep/`` and ``msld_flat.py`` beside it, and set
+the system's ``input_dir`` to that directory, not to ``prep/``. For each simulation,
 ``mllf`` copies the files of that run's substituents, renumbers them, writes the proposed
 biases to ``variables.py``, and runs::
 
@@ -57,14 +60,21 @@ biases to ``variables.py``, and runs::
 The script must therefore read its biases from ``--vars-file``, write its outputs (the λ
 trajectory and the CHARMM output) under ``--out-dir``, and set its run length in two
 lines, ``esteps = ...`` (equilibration) and ``nsteps = ...`` (production). ``mllf`` edits
-only these two lines, and only in its copies. ``examples/minimal/14benz/msld_flat.py``
-meets these requirements and reads the CHARMM36 parameter files from ``CHARMM_TOPPAR``.
+only these two lines, and only in its copies. The script ``mllf prep`` writes, like
+``examples/minimal/14benz/msld_flat.py``, meets these requirements and reads the
+CHARMM36 parameter files from ``CHARMM_TOPPAR``.
 
-**Name the phase.** The model distinguishes vacuum, solvent and protein from the name of
-the system's output directory (``out_dir``): ``vac``, ``vacuum`` or ``gas`` as a
-``_``-separated word means vacuum, ``prot`` anywhere in the name means protein, and any
-other name means solvent. Name the directories, for example, ``ligand_vac``,
-``ligand_solv`` and ``ligand_prot``.
+Naming the Phase
+~~~~~~~~~~~~~~~~
+
+The model tells vacuum, solvent and protein apart by the name of the system's output
+directory (``out_dir``):
+
+* ``vac``, ``vacuum`` or ``gas`` as a ``_``-separated word means vacuum.
+* ``prot`` anywhere in the name means protein.
+* Any other name means solvent.
+
+For example, name the directories ``ligand_vac``, ``ligand_solv`` and ``ligand_prot``.
 
 Choosing the Groups
 ~~~~~~~~~~~~~~~~~~~
@@ -85,6 +95,64 @@ A site with a single substituent in a group is held fixed rather than perturbed.
 large site is often split into several groups that share a reference. ``ref_pairs``
 lists each group's reference against its other substituents, which the reports use, and
 ``no_pairs`` is the empty pair pool of a groups-only stage.
+
+``mllf prep`` writes groups for a new series by the rules below, together with a
+starter configuration that runs them (:doc:`preparing`).
+
+.. _Building Groups That Converge:
+
+Building Groups That Converge
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+How you group the substituents decides whether a group can converge, whatever the biases.
+A group passes only when one run visits every substituent at every site, so one
+substituent that rarely exchanges with the others holds the whole group open. Iterative
+flattening with ALF stalls on the same groups, which shows the limit is sampling and not
+the bias model.
+
+.. note::
+
+   This guidance comes from groups that never converged under ALF, under ``mllf`` training
+   or in production, and from ALF runs that regrouped the same substituents by these rules.
+   In those runs, more groups converged in every system tested, in both environments.
+   Expect the guidance to be refined as more series are tested.
+
+Follow these rules when you choose the groups:
+
+1. **Keep each site to about five substituents per group.** Convergence falls steadily
+   as a site grows past five, and sites of nine or more rarely sample every endpoint in
+   one run. Split a large site into several groups that share its reference.
+2. **Group like with like.** Put substituents of the same functional-group class and
+   similar size together: halides with halides, small alkyl and ether substituents
+   together, fused or bulky ring systems together, and ring systems with the same
+   heteroatom together. A substituent that rarely exchanges holds back every substituent
+   it shares a group with, so moving it out often lets the rest of the group converge.
+3. **Try not to mix net charges in a group.** Substituents that change the ligand's net
+   charge, including protonation states of the same group, belong in groups of their own
+   charge. Connect them to the neutral series with separate perturbations that include a
+   charge correction.
+4. **Keep every group connected.** Free energies are relative to each group's reference,
+   so a group that shares no substituent with the rest of the series needs a bridge: a
+   pair or small group linking its reference to the main reference.
+
+Recognizing Trapped Substituents
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A kinetically trapped substituent looks the same no matter how the biases change. Its
+endpoint is reached, but the run stays there, or its pair with the reference never
+crosses across many runs. The model cannot fix this, because no bias makes one run cross
+a barrier that the dynamics do not cross.
+
+Regrouping does not free every trapped substituent. Aryl sulfonamides, for example, did
+not exchange even in groups made only of sulfonamides: the barrier belongs to each
+substituent, not to its difference from the reference. Use pair screening to
+tell the two cases apart:
+
+* If the substituent crosses with some partners but not others, regroup it with the
+  partners it exchanges with.
+* If it crosses with no partner, simulate it as a separate perturbation, or sample it
+  with an enhanced-sampling method such as λ replica exchange, and leave it out of the
+  groups so that it does not hold the others back.
 
 The Configuration
 -----------------
@@ -157,20 +225,20 @@ What Happens in an Epoch
 
 Each epoch runs every group that has not yet passed, all at once, one Slurm job each.
 
-1. **Propose.** For each group, the model predicts the four bias coefficients (linear b,
-   quadratic c, skew x and end s) of every pair at each site, adds the pair's correction
-   learned so far, and draws the proposal from its uncertainty, so a pair it is unsure
-   about is explored more widely.
-2. **Simulate.** The proposal is written to ``variables.py`` and the group runs at the full
-   length of ``msld_flat.py``.
-3. **Read the trajectory.** How often each substituent is visited, how often λ crosses
-   between substituents, and the shape of the λ profile between each pair show which
-   biases were off and in which direction.
-4. **Correct.** Each pair's coefficients get a target, the biases the run shows it should
+1. The model proposes biases. For each group, it predicts the four bias coefficients
+   (linear b, quadratic c, skew x and end s) of every pair at each site, adds the pair's
+   correction learned so far, and draws the proposal from its uncertainty, so a pair it
+   is unsure about is explored more widely.
+2. The group is simulated. The proposal is written to ``variables.py`` and the group
+   runs at the full length of ``msld_flat.py``.
+3. The trajectory shows which biases were off. How often each substituent is visited,
+   how often λ crosses between substituents, and the shape of the λ profile between each
+   pair show which biases were off and in which direction.
+4. Each pair's correction is updated. Each pair's coefficients get a target, the biases the run shows it should
    have used, and the pair's correction moves toward it, weighted by how well the run
    measured it. In a group, end terms from several partners can stack at one endpoint
    and hold it off; the run detects this and lowers those terms for that group.
-5. **Test the group.** A group passes when, in a single run, every substituent spends
+5. The group is tested. A group passes when, in a single run, every substituent spends
    at least ``min_end_share / n`` of the frames at its endpoint (λ ≥ 0.99; n is the
    number of substituents at its site) and enters it at least ``min_visits_per_ns`` times
    per ns. This is what production free-energy analysis needs: every endpoint sampled.
