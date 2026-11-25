@@ -25,7 +25,7 @@ from mllf.cb.curriculum import apply_stage_combo_filter, filter_combos_by_curric
 from mllf.cb.hindsight import BIAS_DIMS
 from mllf.cb.policy import ContextBaseline, UnimolPolicy, unimol_options
 from mllf.file_handling.combo_sets import build_combo_sets
-from mllf.file_handling.generate_combinations import find_site_sub_files
+from mllf.file_handling.generate_combinations import check_combo_core, find_site_sub_files
 from mllf.file_handling.manifests import (
     build_system_manifest,
     count_combinations_fast,
@@ -178,6 +178,16 @@ def build_all_combo_sets(config: dict, systems_cfg: list[dict], combo_system_map
         for paths in sets.values():
             for p in paths:
                 combo_system_map[p] = sys_entry
+                core = explicit_combos.get(p, {}).get('core_subs')
+                if not core:
+                    continue
+                # a replicated ALF group's core: an existing dir (resumed run)
+                # must hold it already; a new one is built with it
+                log.info('%s', f"  [{sys_entry.get('name')}] {Path(p).name}: core holds "
+                         + ', '.join(f'site {s} sub {x}' for s, x in sorted(core.items())))
+                local = Path(sys_entry['out_dir']) / Path(p).name
+                if local.exists():
+                    check_combo_core(local, core)
         log.debug('%s', f"  [{sys_entry.get('name')}] combo sets: "
                   + ', '.join(f"{k} {len(v)}" for k, v in sets.items()))
         for w in warns:

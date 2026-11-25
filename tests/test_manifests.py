@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+import mllf.file_handling.generate_combinations as gc
+from mllf.file_handling.combo_sets import group_combo_info
 from mllf.file_handling.generate_combinations import list_possible_combinations
 from mllf.file_handling.manifests import (
     build_combo_dir_lookup,
@@ -215,6 +217,57 @@ def test_ensure_combo_dir_exists_ignores_another_runs_dir(tmp_path):
     assert (created / 'mapping.json').exists()
     assert not (created / 'run_000').exists()
     assert ensure_combo_dir_exists(old_path, new_cfg, {}, _lookup=lookup) == created
+
+
+def _two_site_with_core(base: Path) -> Path:
+    """Two sites (3 and 2 substituents) with a core the combos can extend."""
+    _make_site_sub_fixture(base, {1: 3, 2: 2})
+    (base / 'prep' / 'core.rtf').write_text('RTF core\n')
+    (base / 'prep' / 'core.pdb').write_text('ATOM core\n')
+    return base
+
+
+@pytest.fixture
+def augment_calls(monkeypatch):
+    """Record which fragment each single-site combo adds to its core."""
+    calls = []
+    monkeypatch.setattr(gc, 'augment_core_with_excluded_sub1',
+                        lambda rtf, pdb, sub_rtf, sub_pdb: calls.append(Path(sub_rtf).name))
+    return calls
+
+
+def test_single_site_combo_holds_core_subs(tmp_path, augment_calls):
+    input_dir = _two_site_with_core(tmp_path / 'sys_h')
+    out = tmp_path / 'out'
+    cfg = {'name': 'sys_h', 'input_dir': str(input_dir), 'out_dir': str(out)}
+    default = group_combo_info('group', 1, {1: [1, 2, 3]}, out)
+    replica = group_combo_info('group', 2, {1: [1, 2, 3]}, out, core_subs={2: 2})
+    lookup = {default['path']: default, replica['path']: replica}
+    d1 = ensure_combo_dir_exists(Path(default['path']), cfg, {}, _lookup=lookup)
+    d2 = ensure_combo_dir_exists(Path(replica['path']), cfg, {}, _lookup=lookup)
+    assert augment_calls == ['site2_sub1_pres.rtf', 'site2_sub2_pres.rtf']
+    assert gc.read_combo_core(d1) == {2: 1}
+    assert gc.read_combo_core(d2) == {2: 2}
+    # Reusing the directory checks it holds the core asked for.
+    assert ensure_combo_dir_exists(Path(replica['path']), cfg, {}, _lookup=lookup) == d2
+
+
+def test_reused_combo_dir_with_another_core_raises(tmp_path, augment_calls):
+    input_dir = _two_site_with_core(tmp_path / 'sys_i')
+    out = tmp_path / 'out'
+    cfg = {'name': 'sys_i', 'input_dir': str(input_dir), 'out_dir': str(out)}
+    built = group_combo_info('group', 1, {1: [1, 2, 3]}, out)          # site 2 at sub 1
+    ensure_combo_dir_exists(Path(built['path']), cfg, {}, _lookup={built['path']: built})
+    wanted = group_combo_info('group', 1, {1: [1, 2, 3]}, out, core_subs={2: 2})
+    with pytest.raises(ValueError, match='does not match'):
+        ensure_combo_dir_exists(Path(wanted['path']), cfg, {}, _lookup={wanted['path']: wanted})
+
+
+def test_core_subs_at_a_perturbed_site_raises(tmp_path, augment_calls):
+    input_dir = _two_site_with_core(tmp_path / 'sys_j')
+    info = group_combo_info('group', 1, {1: [1, 2]}, tmp_path / 'out', core_subs={1: 3})
+    with pytest.raises(ValueError, match='perturbs'):
+        gc.create_single_combination_dir(input_dir, tmp_path / 'out', info)
 
 
 def test_ensure_combo_dir_exists_raises_when_info_not_found(tmp_path):

@@ -352,6 +352,63 @@ def test_alf_groups_matched_by_content_not_name(tmp_path):
     assert any('matches no substituent' in w for w in warns)
 
 
+E = ('5', [('S1', 'SG2R50', -0.5)])
+
+
+def _two_site_system(root):
+    """Site 1: A, B, C; site 2: D, E (system numbering)."""
+    prep = root / 'sys2' / 'prep'
+    prep.mkdir(parents=True)
+    for site, frags in ((1, [A, B, C]), (2, [D, E])):
+        for n, (source, atoms) in enumerate(frags, start=1):
+            _rtf(prep / f'site{site}_sub{n}_pres.rtf', source, atoms)
+    return root / 'sys2'
+
+
+def _core_subs(root, name, fragment):
+    """Record in an ALF dataset the fragment its runs held fixed in the core."""
+    ds = root / 'pretraining' / name
+    (ds / 'prep').mkdir(parents=True, exist_ok=True)
+    _rtf(ds / 'prep' / 'core_site1_pres.rtf', *fragment)
+    (ds / cs.CORE_SUBS_FILE).write_text(json.dumps({'fragments': ['prep/core_site1_pres.rtf']}))
+
+
+def test_alf_group_core_follows_core_subs_json(tmp_path):
+    # A site-2 group (local numbering) whose runs held site 1 at C, not at A
+    sysdir = _two_site_system(tmp_path)
+    _alf_group(tmp_path, 'sysD_group1', [D, E])
+    _core_subs(tmp_path, 'sysD_group1', C)
+    _alf_group(tmp_path, 'sysD_group2', [A, B])       # no record: the default core
+    groups, cores, _ = cs.read_alf_groups('sysD', tmp_path / 'pretraining', sysdir,
+                                          with_core=True)
+    assert groups == [{2: [1, 2]}, {1: [1, 2]}]
+    assert cores == [{1: 3}, {}]
+    entry = {'name': 'sysD', 'input_dir': str(sysdir), 'out_dir': str(tmp_path / 'out'),
+             'combo_sets': {'groups': 'alf_groups', 'refs': 'alf_group_ref_pairs'}}
+    registry = {}
+    sets, _ = cs.build_combo_sets(entry, tmp_path / 'pretraining', registry=registry)
+    assert registry[sets['groups'][0]]['core_subs'] == {1: 3}
+    assert 'core_subs' not in registry[sets['groups'][1]]
+    # Pairs are our own runs: a left-out site keeps its first substituent.
+    assert not any('core_subs' in registry[p] for p in sets['refs'])
+
+
+def test_alf_group_core_at_a_perturbed_site_raises(tmp_path):
+    sysdir = _two_site_system(tmp_path)
+    _alf_group(tmp_path, 'sysE_group1', [A, B])
+    _core_subs(tmp_path, 'sysE_group1', C)            # site 1, which the group perturbs
+    with pytest.raises(ValueError, match='perturbs'):
+        cs.read_alf_groups('sysE', tmp_path / 'pretraining', sysdir, with_core=True)
+
+
+def test_alf_group_core_matching_no_substituent_raises(tmp_path):
+    sysdir = _two_site_system(tmp_path)
+    _alf_group(tmp_path, 'sysF_group1', [D, E])
+    _core_subs(tmp_path, 'sysF_group1', ('9', [('X', 'Y', 0.0)]))
+    with pytest.raises(ValueError, match='cannot be replicated'):
+        cs.read_alf_groups('sysF', tmp_path / 'pretraining', sysdir, with_core=True)
+
+
 def test_group_pairs_reference_only():
     g = [{1: [3, 1, 2]}, {1: [3, 4]}]
     assert cs.group_pairs(g) == [(1, 3, 1), (1, 3, 2), (1, 1, 2), (1, 3, 4)]

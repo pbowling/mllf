@@ -30,6 +30,14 @@ charges), not by name. A site with one substituent in a group is a fixed
 substituent, not a perturbation; it is dropped (the combo keeps that site at
 its first substituent, like any single-site combo). A system without
 ``_group*`` datasets uses its single ALF dataset as one group.
+
+A group that leaves a site out runs with one of that site's substituents in
+the core. Our combos use the site's first substituent unless the ALF dataset
+records another in ``core_subs.json`` (``{"fragments": ["prep/<file>_pres.rtf",
+...]}``, the fragments its runs held fixed): each is matched to the system's
+substituent by content, and the group's combo fixes that substituent instead,
+so the combo replicates ALF's core. A recorded fragment that matches no
+substituent, or sits at a site the group perturbs, is an error.
 """
 import json
 import re
@@ -41,6 +49,9 @@ ALF_GROUP_PAIRS = 'alf_group_pairs'
 # Only the pairs between each group site's reference (its first substituent)
 # and the others: enough to place every b, at a fraction of the runs.
 ALF_GROUP_REF_PAIRS = 'alf_group_ref_pairs'
+# In an ALF dataset: the fragments its runs held fixed in the core (sites the
+# group leaves out), when not the site's first substituent's.
+CORE_SUBS_FILE = 'core_subs.json'
 
 
 def _natural_key(p: Path):
@@ -81,8 +92,48 @@ def _alf_dataset_dirs(system: str, root: Path) -> list[Path]:
         root / name for name in names if any((root / name).glob('run[0-9]*/graph_info.json'))][:1]
 
 
-def read_alf_groups(system: str, alf_root,
-                    input_dir) -> tuple[list[dict[int, list[int]]], list[str]]:
+def _match_fragment(sig: tuple, ours: dict, by_atoms: dict) -> list[tuple[int, int]] | None:
+    """The system's (site, sub) with this fragment signature; failing that,
+    with the same atoms alone if that is unique."""
+    return ours.get(sig) or (by_atoms.get(sig[1]) if len(by_atoms.get(sig[1], [])) == 1
+                             else None)
+
+
+def _alf_core(gdir: Path, group: dict[int, list[int]], ours: dict, by_atoms: dict,
+              warnings: list[str]) -> dict[int, int]:
+    """{site: sub} held fixed in the core of an ALF group (its
+    ``core_subs.json``), in the system's numbering; {} if not recorded.
+
+    Raises
+    ------
+    ValueError
+        If a recorded fragment is missing, matches no substituent of the
+        system, or sits at a site the group perturbs: the group's core could
+        not be replicated.
+    """
+    path = gdir / CORE_SUBS_FILE
+    if not path.exists():
+        return {}
+    core: dict[int, int] = {}
+    for rel in json.loads(path.read_text()).get('fragments', []):
+        frag = gdir / rel
+        if not frag.exists():
+            raise ValueError(f"{gdir.name}: core fragment {frag} (from {path.name}) is missing")
+        hits = _match_fragment(rtf_signature(frag), ours, by_atoms)
+        if not hits:
+            raise ValueError(f"{gdir.name}: core fragment {rel} matches no substituent of the "
+                             "system, so its core cannot be replicated")
+        if len(hits) > 1:
+            warnings.append(f"{gdir.name}: core fragment {rel} matches {hits}; using {hits[0]}")
+        site, sub = hits[0]
+        if site in group:
+            raise ValueError(f"{gdir.name}: core fragment {rel} is site {site} sub {sub}, a "
+                             "site the group perturbs")
+        core[site] = sub
+    return core
+
+
+def read_alf_groups(system: str, alf_root, input_dir, with_core: bool = False):
     """ALF's groups for ``system``: [{site: [subs in ALF's node order]}] in the
     system's own numbering, and warnings.
 
@@ -90,7 +141,11 @@ def read_alf_groups(system: str, alf_root,
     same content (``rtf_signature``); failing that, with the same atoms
     alone if that is unique. A node with no match is dropped (the system was
     prepared without that substituent), as is a site left with one
-    substituent (fixed, not perturbed)."""
+    substituent (fixed, not perturbed).
+
+    With ``with_core``, returns (groups, cores, warnings), ``cores[i]`` the
+    {site: sub} group i held fixed in its core (``core_subs.json``; {} when
+    not recorded, the first substituent of each site left out)."""
     root = Path(alf_root)
     prep = Path(input_dir) / 'prep'
     ours: dict[tuple, list[tuple[int, int]]] = {}
@@ -101,7 +156,7 @@ def read_alf_groups(system: str, alf_root,
             sig = rtf_signature(f)
             ours.setdefault(sig, []).append((int(m.group(1)), int(m.group(2))))
             by_atoms.setdefault(sig[1], []).append((int(m.group(1)), int(m.group(2))))
-    groups, warnings = [], []
+    groups, cores, warnings = [], [], []
     for gdir in _alf_dataset_dirs(system, root):
         info_path = next((r / 'graph_info.json'
                           for r in sorted(gdir.glob('run[0-9]*'), key=_natural_key)
@@ -128,12 +183,7 @@ def read_alf_groups(system: str, alf_root,
                 warnings.append(f"{gdir.name}: {label}: ALF's runs used a different fragment "
                                 f"({src}) than the dataset's prep copy; its ALF biases and cost "
                                 "are not for this substituent")
-            hits = ours.get(sig) or (
-                by_atoms.get(
-                    sig[1]) if len(
-                    by_atoms.get(
-                        sig[1],
-                        [])) == 1 else None)
+            hits = _match_fragment(sig, ours, by_atoms)
             if not hits:
                 warnings.append(f"{gdir.name}: {label} ({Path(src).name}) matches no substituent "
                                 f"in {prep}; dropped")
@@ -149,20 +199,29 @@ def read_alf_groups(system: str, alf_root,
             del group[site]
         if group:
             groups.append(group)
+            cores.append(_alf_core(gdir, group, ours, by_atoms, warnings))
+    if with_core:
+        return groups, cores, warnings
     return groups, warnings
 
 
-def group_combo_info(prefix: str, index: int, group: dict[int, list[int]], out_dir) -> dict:
+def group_combo_info(prefix: str, index: int, group: dict[int, list[int]], out_dir,
+                     core_subs: dict[int, int] | None = None) -> dict:
     """combo_info (create_single_combination_dir) for one group; each site's
     first substituent is its reference. The name keeps the
-    ``site{n}_subs_{a}_{b}`` parts the curriculum filters read."""
+    ``site{n}_subs_{a}_{b}`` parts the curriculum filters read.
+    ``core_subs`` ({site: sub}, sites the group leaves out) is the substituent
+    each such site holds fixed in the core instead of its first."""
     sites = sorted(group)
     subs = [s for site in sites for s in group[site]]
     counts = tuple(len(group[site]) for site in sites)
     name = f"{prefix}{index:02d}_" + '__'.join(
         f"site{site}_subs_{'_'.join(str(s) for s in group[site])}" for site in sites)
-    return {'name': name, 'path': str(Path(out_dir) / name), 'sites': sites, 'subs': subs,
+    info = {'name': name, 'path': str(Path(out_dir) / name), 'sites': sites, 'subs': subs,
             'subs_per_site_counts': counts if len(sites) > 1 else None, 'counter': index}
+    if core_subs:
+        info['core_subs'] = {int(s): int(x) for s, x in core_subs.items()}
+    return info
 
 
 def is_group_combo(combo_path) -> bool:
@@ -223,6 +282,7 @@ def build_combo_sets(sys_entry: dict, alf_root=None,
     out_dir = Path(sys_entry['out_dir'])
     warnings: list[str] = []
     alf: list[dict[int, list[int]]] | None = None
+    alf_cores: list[dict[int, int]] = []
     sets: dict[str, list[str]] = {}
     groups_of: dict[str, list[dict[int, list[int]]]] = {}   # explicit group sets, by name
     infos: list[dict] = []
@@ -240,7 +300,8 @@ def build_combo_sets(sys_entry: dict, alf_root=None,
             if alf is None:
                 if not alf_root:
                     raise ValueError(f"{system}: combo_sets {how!r} needs alf_root in the config")
-                alf, w = read_alf_groups(system, alf_root, sys_entry['input_dir'])
+                alf, alf_cores, w = read_alf_groups(system, alf_root, sys_entry['input_dir'],
+                                                    with_core=True)
                 warnings += w
                 if not alf:
                     warnings.append(f"no ALF groups found for {system} under {alf_root}")
@@ -259,8 +320,11 @@ def build_combo_sets(sys_entry: dict, alf_root=None,
                          for n, (site, a, b) in enumerate(
                              group_pairs(groups, reference_only=pairs_mode == 'ref'), start=1)]
         else:
-            set_infos = [group_combo_info('group', n, g, out_dir)
-                         for n, g in enumerate(groups, start=1)]
+            # ALF's groups keep the core their runs used (pairs, being our own
+            # runs, fix a left-out site at its first substituent as usual)
+            cores = alf_cores if how == ALF_GROUPS else [None] * len(groups)
+            set_infos = [group_combo_info('group', n, g, out_dir, core_subs=c)
+                         for n, (g, c) in enumerate(zip(groups, cores), start=1)]
         infos += set_infos
         sets[set_name] = [i['path'] for i in set_infos]
     if registry is not None:

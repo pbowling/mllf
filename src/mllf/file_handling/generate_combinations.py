@@ -10,6 +10,9 @@ Each generated combination directory contains:
 - `msld_flat.py`: Simulation script (if included via --include pattern)
 - `mapping.json`: Records original file paths and new names
 - `info.py`: Configuration dict with nsubs, nblocks, temp, etc.
+- `core.json`: For a single-site combo of a multi-site system, the substituent
+  each left-out site holds fixed in the core (its first, or the one
+  ``combo_info['core_subs']`` names)
 - `run.sh`: Executable SLURM submission script for running simulations
 
 Example::
@@ -298,6 +301,35 @@ COMBO_DIR_RE = re.compile(r"^(comb_|(pair|group)\d+_site\d+_)")
 def is_combo_dir_name(name: str) -> bool:
     """True if ``name`` is a combo directory (comb_*, pair*, group*)."""
     return bool(COMBO_DIR_RE.match(name))
+
+
+# In a combo directory: the substituent each left-out site holds fixed in the
+# core, {"fixed": {"<site>": <sub>}} (single-site combos of multi-site systems).
+COMBO_CORE_FILE = 'core.json'
+
+
+def read_combo_core(combo_dir) -> dict[int, int]:
+    """{site: sub} a combo directory holds fixed in its core ({} if none, or a
+    directory built before ``core.json`` was written)."""
+    path = Path(combo_dir) / COMBO_CORE_FILE
+    if not path.exists():
+        return {}
+    return {int(s): int(x) for s, x in json.loads(path.read_text()).get('fixed', {}).items()}
+
+
+def check_combo_core(combo_dir, core_subs: dict[int, int]) -> None:
+    """Raise ValueError unless ``combo_dir`` holds ``core_subs`` ({site: sub})
+    fixed in its core. A directory without ``core.json`` was built with each
+    left-out site at its first substituent."""
+    recorded = read_combo_core(combo_dir)
+    wrong = {int(s): (recorded.get(int(s), 1), int(x)) for s, x in core_subs.items()
+             if recorded.get(int(s), 1) != int(x)}
+    if wrong:
+        raise ValueError(
+            f"{combo_dir}: its core does not match the group it replicates: "
+            + ', '.join(f'site {s} holds sub {have}, expected sub {want}'
+                        for s, (have, want) in sorted(wrong.items()))
+            + '; remove the directory to rebuild it')
 
 
 def renumber_pres_tokens(content: str, old_site: int, old_sub: int,
@@ -672,37 +704,45 @@ def create_single_combination_dir(input_dir: Path, out_dir: Path, combo_info: di
                 if not dst.exists():
                     copy2(item, dst)
 
-    # Augment core files for single-site combinations
-    # When testing only one site's pairs, we need to include sub1 from excluded sites
+    # Augment core files for single-site combinations: a site the combo leaves
+    # out is held fixed in the core, at its first substituent unless
+    # combo_info['core_subs'] names another (a replicated ALF group's core).
+    core_subs = {int(s): int(x) for s, x in (combo_info.get('core_subs') or {}).items()}
+    if set(core_subs) & set(sites):
+        raise ValueError(f"{name}: core_subs {core_subs} names a site the combo perturbs")
+    fixed = {}
     if len(sites) == 1 and len(found) > 1:
-        # Find all sites that are NOT in the current combination
         excluded_sites = [s for s in found.keys() if s not in sites]
-
         for excluded_site in excluded_sites:
-            # Get the sub1 files for this excluded site
-            if excluded_site in found and 1 in found[excluded_site]:
-                sub1_files = found[excluded_site][1]
-
-                # Find the RTF and PDB files for sub1
-                sub1_rtf = None
-                sub1_pdb = None
-                for (label, ext), path in sub1_files.items():
-                    if ext.lower() == 'rtf' and 'pres' in label.lower():
-                        sub1_rtf = path
-                    elif ext.lower() == 'pdb' and 'frag' in label.lower():
-                        sub1_pdb = path
-
-                # If we found both files, augment the core
-                if sub1_rtf and sub1_pdb:
-                    core_rtf = prep_out / 'core.rtf'
-                    core_pdb = prep_out / 'core.pdb'
-
-                    if core_rtf.exists() and core_pdb.exists():
-                        if verbose:
-                            log.debug(
-                                f"  Augmenting core with site{excluded_site}_sub1 for single-site "
-                                "combo")
-                        augment_core_with_excluded_sub1(core_rtf, core_pdb, sub1_rtf, sub1_pdb)
+            sub = core_subs.get(excluded_site, 1)
+            if sub not in found[excluded_site]:
+                if excluded_site in core_subs:
+                    raise FileNotFoundError(f"{name}: no files for core substituent "
+                                            f"site{excluded_site}_sub{sub} in {input_dir}")
+                continue
+            sub_rtf = sub_pdb = None
+            for (label, ext), path in found[excluded_site][sub].items():
+                if ext.lower() == 'rtf' and 'pres' in label.lower():
+                    sub_rtf = path
+                elif ext.lower() == 'pdb' and 'frag' in label.lower():
+                    sub_pdb = path
+            core_rtf = prep_out / 'core.rtf'
+            core_pdb = prep_out / 'core.pdb'
+            if sub_rtf and sub_pdb and core_rtf.exists() and core_pdb.exists():
+                if verbose:
+                    log.debug(f"  Augmenting core with site{excluded_site}_sub{sub} for "
+                              "single-site combo")
+                augment_core_with_excluded_sub1(core_rtf, core_pdb, sub_rtf, sub_pdb)
+                fixed[excluded_site] = sub
+            elif excluded_site in core_subs:
+                raise FileNotFoundError(f"{name}: core substituent site{excluded_site}_sub{sub} "
+                                        "or the combo's core.rtf / core.pdb is missing")
+    if set(core_subs) - set(fixed):
+        raise ValueError(f"{name}: core_subs {core_subs} names a site that is not left out "
+                         f"of a single-site combo (sites {sites})")
+    if fixed:
+        (combo_path / COMBO_CORE_FILE).write_text(
+            json.dumps({'fixed': {str(s): x for s, x in sorted(fixed.items())}}, indent=2))
 
     # Write mapping.json
     (combo_path / 'mapping.json').write_text(json.dumps(mapping, indent=2))

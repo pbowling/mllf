@@ -18,6 +18,7 @@ from typing import Any
 import numpy as np
 
 from mllf.file_handling.generate_combinations import (
+    check_combo_core,
     create_single_combination_dir,
     find_site_sub_files,
     list_possible_combinations,
@@ -297,15 +298,23 @@ def ensure_combo_dir_exists(combo_path: Path, system_config: dict,
     so its paths point at whichever out_dir first built it. The combo dir is
     always this run's ``out_dir / name``: an existing dir elsewhere belongs to
     another run, and using it would read that run's results as cached.
+
+    A combo whose info names ``core_subs`` (a replicated ALF group's core) must
+    hold them in an existing directory too (``check_combo_core``; ValueError
+    otherwise).
     """
+    combo_info = (_lookup or {}).get(str(combo_path))
+    existing = None
     if system_config.get('out_dir'):
         local = Path(system_config['out_dir']) / combo_path.name
         if local.exists():
-            return local
+            existing = local
     elif combo_path.exists():
-        return combo_path
-
-    combo_info = (_lookup or {}).get(str(combo_path))
+        existing = combo_path
+    if existing is not None:
+        if combo_info and combo_info.get('core_subs'):
+            check_combo_core(existing, combo_info['core_subs'])
+        return existing
 
     if combo_info is None:
         # Fallback: full JSON scan.  Should only be reached if the pre-scan
