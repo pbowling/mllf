@@ -34,6 +34,7 @@ examples/
 *status.out
 *.tar.gz
 deepset_pretraining_output*
+alf_roots/
 
 # PyInstaller
 #  Usually these files are written by a python script from a template
