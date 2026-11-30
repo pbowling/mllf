@@ -404,7 +404,14 @@ def parse_endpoint_nodes(text: str) -> dict | None:
     first_block, frames = parse_lambda_trajectory(text)
     if not frames:
         return None
-    first_block = first_block or 2
+    return endpoint_nodes(frames, first_block or 2)
+
+
+def endpoint_nodes(frames, first_block: int) -> dict | None:
+    """``parse_endpoint_nodes`` on a lambda trajectory already in hand (one row
+    of block lambdas per frame, the first column block ``first_block``)."""
+    if len(frames) == 0:
+        return None
     n_cols = min(len(f) for f in frames)
     core = [0] * n_cols
     shoulder = [0] * n_cols
@@ -506,7 +513,13 @@ def parse_endpoint_entries(text: str, pairs) -> dict[str, int] | None:
     first_block, frames = parse_lambda_trajectory(text)
     if not frames:
         return None
-    first_block = first_block or 2
+    return endpoint_entries(frames, first_block or 2, pairs)
+
+
+def endpoint_entries(frames, first_block: int, pairs) -> dict[str, int] | None:
+    """``parse_endpoint_entries`` on a lambda trajectory already in hand."""
+    if len(frames) == 0:
+        return None
     n_cols = min(len(f) for f in frames)
     out: dict[str, int] = {}
     for blocks in _sites_of_pairs(pairs):
@@ -634,6 +647,20 @@ def parse_pair_profile(
         # analysis prints the real value last.
         temps = [float(t) for t in re.findall(r"Temperature is:\s*([\d.]+)", text) if float(t) > 0]
         temperature = temps[-1] if temps else 298.15
+    return pair_profile(frames, first_block, pairs, temperature)
+
+
+def pair_profile(frames, first_block: int, pairs: list[tuple[int, int]],
+                 temperature: float) -> dict[tuple[int, int], dict[str, float | None]]:
+    """``parse_pair_profile`` on a lambda trajectory already in hand.
+
+    ``frames`` holds one row of block lambdas per frame (a list of lists or
+    an array, e.g. ``read_lmd``'s), the first column being block
+    ``first_block``; ``pairs`` are block-ID pairs and ``temperature`` is in
+    Kelvin. Returns what ``parse_pair_profile`` does.
+    """
+    if len(frames) == 0:
+        return {}
     kT = 0.0019872041 * temperature
     pc = BARRIER_PSEUDOCOUNT
 
@@ -717,6 +744,13 @@ def parse_site_holdoff(text: str, pairs: list[tuple[int, int]] | None = None) ->
         first_block = 2
     if pairs is None:
         pairs = sorted(parse_single_ddg(text).keys())
+    return site_holdoff(frames, first_block, pairs)
+
+
+def site_holdoff(frames, first_block: int, pairs: list[tuple[int, int]]) -> list[dict]:
+    """``parse_site_holdoff`` on a lambda trajectory already in hand."""
+    if len(frames) == 0:
+        return []
     sites: list[set] = []
     for a, b in pairs:
         hit = [s for s in sites if a in s or b in s]
@@ -762,6 +796,10 @@ __all__ = [
     "parse_fraction_physical_ligand",
     "parse_lambda_trajectory",
     "parse_pair_profile",
+    "pair_profile",
     "parse_pair_barriers",
     "parse_site_holdoff",
+    "endpoint_nodes",
+    "endpoint_entries",
+    "site_holdoff",
 ]

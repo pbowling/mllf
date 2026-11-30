@@ -20,16 +20,21 @@ def _rec(payload: bytes) -> bytes:
     return struct.pack('<i', len(payload)) + payload + struct.pack('<i', len(payload))
 
 
-def write_lmd(path: Path, L: np.ndarray, b, nsavl: int = 10, nfile=None) -> None:
-    """A lambda file as CHARMM writes it (environment block first)."""
+def write_lmd(path: Path, L: np.ndarray, b, nsavl: int = 10, nfile=None, sites=None) -> None:
+    """A lambda file as CHARMM writes it (environment block first). ``sites``
+    gives each substituent block's site from 1 (written, as CHARMM does, as
+    site + 1 after the environment's 1); without it every block is site 1."""
     n, nb = L.shape
     icntrl = np.zeros(20, '<i4')
-    icntrl[0], icntrl[2], icntrl[6], icntrl[10] = nfile or n, nsavl, nb + 1, 2
+    block_site = (np.ones(nb + 1) if sites is None
+                  else np.concatenate([[1], np.asarray(sites) + 1]))
+    icntrl[0], icntrl[2], icntrl[6], icntrl[10] = (nfile or n, nsavl, nb + 1,
+                                                   int(block_site.max()) + 1)
     parts = [_rec(b'MSLD' + icntrl.tobytes()),
              _rec(np.array([0.002 / 0.04888821], '<f4').tobytes()),
              _rec(struct.pack('<i', 1) + b' ' * 80),
              _rec(struct.pack('<i', 0)), _rec(b''),
-             _rec(np.ones(nb + 1, '<i4').tobytes()),
+             _rec(block_site.astype('<i4').tobytes()),
              _rec(np.array([298.15], '<f4').tobytes()),
              _rec(np.concatenate([[0.0], b]).astype('<f4').tobytes())]
     for row in L:
@@ -81,6 +86,88 @@ def test_lambda_file_cut_short_gives_the_frames_written(tmp_path):
     path.write_bytes(path.read_bytes()[:-10])
     F, hdr = read_lmd(path)
     assert len(F) == 4 and hdr['frames_in_header'] == 100
+
+
+# One site, two substituents: A at lambda >= 0.99 in frame 0 only and >= 0.95 in
+# frames 0, 1, 4; B at 1.0 in frames 3 and 5. States at 0.95: A A - B A B (4 visits:
+# the first state reached plus 3 changes); at 0.99: A - - B - B (2 visits).
+TWO_SUB_FRAMES = np.array([[1.0, 0.0], [0.97, 0.03], [0.5, 0.5],
+                           [0.0, 1.0], [0.98, 0.02], [0.0, 1.0]], np.float32)
+
+
+def test_lambda_statistics_counts_populations_and_visits_as_charmm_does(tmp_path):
+    from mllf.file_handling.read_lambda import lambda_statistics
+    write_lmd(tmp_path / 'a.lmd', TWO_SUB_FRAMES, [0.0, -3.0], sites=[1, 1])
+    F, hdr = read_lmd(tmp_path / 'a.lmd')
+    st = lambda_statistics(F, hdr)
+    assert list(hdr['block_site']) == [1, 1]
+    assert st['populations'] == {2: {'counts': {0.95: 3, 0.99: 1}, 'site': 1},
+                                 3: {'counts': {0.95: 2, 0.99: 2}, 'site': 1}}
+    assert st['transitions'] == {1: {0.95: 4, 0.99: 2}}
+    # 6 frames, 0.02 ps apart
+    assert st['rates'][1][0.95] == pytest.approx(4 / 0.12, rel=1e-5)
+    # -kT ln(P_B / P_A) at 0.99, plus b_B - b_A (SINGLE DDG's last column)
+    kT = 0.0019872041 * hdr['temperature']
+    assert st['ddg'][(2, 3)] == pytest.approx(-kT * np.log(2 / 1) - 3.0, rel=1e-6)
+
+
+def test_lambda_statistics_keeps_sites_apart(tmp_path):
+    from mllf.file_handling.read_lambda import lambda_statistics
+    L = np.hstack([TWO_SUB_FRAMES, TWO_SUB_FRAMES[::-1]])
+    write_lmd(tmp_path / 'a.lmd', L, [0.0, 0.0, 0.0, 0.0], sites=[1, 1, 2, 2])
+    st = lambda_statistics(*read_lmd(tmp_path / 'a.lmd'))
+    assert set(st['ddg']) == {(2, 3), (4, 5)}
+    assert st['transitions'][1] == st['transitions'][2] == {0.95: 4, 0.99: 2}
+    assert st['populations'][5]['site'] == 2
+
+
+def test_lambda_statistics_leaves_ddg_undefined_without_both_populations(tmp_path):
+    from mllf.file_handling.read_lambda import lambda_statistics
+    L = np.array([[1.0, 0.0]] * 4, np.float32)
+    write_lmd(tmp_path / 'a.lmd', L, [0.0, 0.0], sites=[1, 1])
+    st = lambda_statistics(*read_lmd(tmp_path / 'a.lmd'))
+    assert st['ddg'] == {(2, 3): None}
+    assert st['transitions'] == {1: {0.95: 1, 0.99: 1}}
+
+
+def test_collected_output_without_lambda_tables_is_read_from_the_lmd(tmp_path):
+    from mllf.cli.collect_pretraining_data import parse_output_file
+    run = tmp_path / 'run1'
+    write_lmd(run / 'res' / 'x_flat.lmd', TWO_SUB_FRAMES, [0.0, -3.0], sites=[1, 1])
+    (run / 'output').write_text('DYNA>  0  0.0\n NORMAL TERMINATION BY NORMAL STOP\n')
+    res = parse_output_file(run / 'output', run)
+    assert res['lambda_source'] == 'lmd'
+    assert res['transitions'] == {'1': {'0.95': 4, '0.99': 2}}
+    assert set(res['ddg_pairs']) == {'2_3'} and res['ddg_pairs']['2_3'] is not None
+
+
+def _run_without_lambda_tables(run: Path) -> Path:
+    write_lmd(run / 'res' / 'x_flat.lmd', TWO_SUB_FRAMES, [0.0, -3.0], sites=[1, 1])
+    (run / 'output.out').write_text('DYNA>  0  0.0\n NORMAL TERMINATION BY NORMAL STOP\n')
+    return run / 'output.out'
+
+
+def test_online_metrics_without_lambda_tables_are_read_from_the_lmd(tmp_path):
+    from mllf.cb.workflow_utils import parse_simulation_metrics
+    m = parse_simulation_metrics(_run_without_lambda_tables(tmp_path / 'run_000'))
+    assert m['lambda_source'] == 'lmd'
+    assert m['populations'] == [1, 2] and m['population_sites'] == [1, 1]
+    assert m['transitions'] == [2] and set(m['ddg_pairs']) == {'2_3'}
+    # frames 0, 3 and 5 have a substituent at lambda >= 0.99
+    assert m['fraction_physical'] == pytest.approx(0.5)
+    assert m['endpoint_nodes']['frames'] == 6
+    assert m['endpoint_nodes']['core'] == {'2': 1, '3': 2}
+    # states at 0.99: A, B, B -> one entry into B
+    assert m['endpoint_nodes']['entries'] == {'2': 0, '3': 1}
+    assert m['transition_pairs'] == {'2_3': 1}
+
+
+def test_online_reward_scores_a_run_from_its_lmd(tmp_path):
+    from mllf.cb.msld_reward import compute_msld_reward_improved
+    _run_without_lambda_tables(tmp_path / 'run_000')
+    # -50 is the score of a run with no population or transition data
+    assert compute_msld_reward_improved(str(tmp_path / 'run_000'),
+                                        suppress_warnings=True) != -50.0
 
 
 def test_bias_energy_applies_only_the_terms_the_simulation_writes():

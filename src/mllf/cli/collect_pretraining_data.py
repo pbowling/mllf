@@ -30,7 +30,9 @@ from mllf.file_handling.read_bias_coeff import (
     NONLINEAR_SIGN_KEY,
     read_bias_coeff,
 )
+from mllf.file_handling.read_lambda import find_flat_lmd, lambda_statistics, read_lmd
 from mllf.file_handling.read_output import (
+    pair_profile,
     parse_pair_profile,
     parse_single_ddg,
     parse_single_population,
@@ -296,7 +298,9 @@ def parse_output_file(output_file: Path, run_dir: Path) -> dict[str, Any]:
 
     Returns:
         Dict with 'populations', 'transitions', 'rates', 'terminated_normally',
-        the per-pair fields and 'simulated_ns' (run length, None if unknown)
+        the per-pair fields, 'simulated_ns' (run length, None if unknown) and
+        'lambda_source' ('output', or 'lmd' when the output printed no lambda
+        statistics and they were computed from the run's res/*_flat.lmd)
     """
     content = output_file.read_text()
 
@@ -306,15 +310,21 @@ def parse_output_file(output_file: Path, run_dir: Path) -> dict[str, Any]:
 
     # Parse populations using existing utility
     populations = parse_single_population(content)
-
-    # Parse transitions and rates using existing utility
-    transitions, rates = parse_transitions_and_rates(content)
-
-    # Parse per-pair DDG data (NaN = no transitions between that pair)
-    ddg_raw = parse_single_ddg(content)
-    # Per-pair barrier / skew / end signals from the lambda trajectory
-    # (quadratic, skew and end pair rewards)
-    profile = parse_pair_profile(content, pairs=list(ddg_raw.keys()))
+    source = 'output'
+    lmd = find_flat_lmd(run_dir)
+    if not populations and lmd is not None:
+        # The input did not end with ``traj lamb print`` (e.g. some ALF inputs):
+        # the same tables, computed from the lambda trajectory.
+        populations, transitions, rates, ddg_raw, profile = _lambda_from_lmd(lmd)
+        source = 'lmd'
+    else:
+        # Parse transitions and rates using existing utility
+        transitions, rates = parse_transitions_and_rates(content)
+        # Parse per-pair DDG data (NaN = no transitions between that pair)
+        ddg_raw = parse_single_ddg(content)
+        # Per-pair barrier / skew / end signals from the lambda trajectory
+        # (quadratic, skew and end pair rewards)
+        profile = parse_pair_profile(content, pairs=list(ddg_raw.keys()))
 
     # Convert to JSON-serializable format (handles tuple/float keys)
     return {
@@ -325,7 +335,20 @@ def parse_output_file(output_file: Path, run_dir: Path) -> dict[str, Any]:
         'ddg_pairs': {f"{lo}_{hi}": val for (lo, hi), val in ddg_raw.items()},
         **_profile_fields(profile),
         'simulated_ns': simulated_ns(output_file),
+        'lambda_source': source,
     }
+
+
+def _lambda_from_lmd(lmd: Path) -> tuple:
+    """(populations, transitions, rates, ddg, profile) from a lambda trajectory,
+    as ``parse_output_file`` reads them from an output's ``traj lamb print``."""
+    frames, header = read_lmd(lmd)
+    stats = lambda_statistics(frames, header)
+    # The profile loops over frames in Python, where lists index faster than array rows.
+    profile = pair_profile(frames.tolist(), stats['first_block'], list(stats['ddg']),
+                           header['temperature'])
+    return (stats['populations'], stats['transitions'], stats['rates'], stats['ddg'],
+            profile)
 
 
 PROFILE_FIELDS = (('barrier_pairs', 'barrier'), ('skew_pairs', 'skew'), ('end_pairs', 'end'),

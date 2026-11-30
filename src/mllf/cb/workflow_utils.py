@@ -15,7 +15,11 @@ from pathlib import Path
 import torch
 
 from mllf.cb.pair_weights import is_finite
+from mllf.file_handling.read_lambda import find_flat_lmd, lambda_statistics, read_lmd
 from mllf.file_handling.read_output import (
+    endpoint_entries,
+    endpoint_nodes,
+    pair_profile,
     parse_endpoint_entries,
     parse_endpoint_nodes,
     parse_fraction_physical_ligand,
@@ -24,6 +28,7 @@ from mllf.file_handling.read_output import (
     parse_single_population,
     parse_site_holdoff,
     parse_transitions_and_rates,
+    site_holdoff,
     terminated_normally,
 )
 
@@ -211,6 +216,9 @@ def parse_simulation_metrics(output_file: Path) -> dict[str, list]:
                        substituent (see ``parse_site_holdoff``)
           'endpoint_nodes': frames and each block's frames at / just short of
                        its own endpoint (see ``parse_endpoint_nodes``), or None
+          'lambda_source': 'lmd' (only present then) when the output printed no
+                       lambda statistics and all of the above came from the
+                       run's ``res/*_flat.lmd`` (read_lambda.lambda_statistics)
     """
 
     raw_metrics = {'populations': [], 'population_sites': [], 'transitions': [], 'ddg_pairs': {},
@@ -223,14 +231,52 @@ def parse_simulation_metrics(output_file: Path) -> dict[str, list]:
             output_text = f.read()
 
         population_data = parse_single_population(output_text)
-        transitions_data, _ = parse_transitions_and_rates(output_text)
-        ddg_data = parse_single_ddg(output_text)
-        raw_metrics['fraction_physical'] = parse_fraction_physical_ligand(output_text)
+        lmd = find_flat_lmd(Path(output_file).parent) if not population_data else None
+        if lmd is not None:
+            # The input did not end with ``traj lamb print``: the same tables and
+            # trajectory signals, from the run's lambda file.
+            frames, header = read_lmd(lmd)
+            stats = lambda_statistics(frames, header)
+            frames = frames.tolist()    # the signals loop in Python; lists index faster
+            first, temperature = stats['first_block'], header['temperature']
+            population_data, transitions_data = stats['populations'], stats['transitions']
+            ddg_data = stats['ddg']
+            raw_metrics['fraction_physical'] = stats['fraction_physical']
+            raw_metrics['lambda_source'] = 'lmd'
+
+            def get_profile(pairs):
+                return pair_profile(frames, first, pairs, temperature)
+
+            def get_holdoff(pairs):
+                return site_holdoff(frames, first, pairs)
+
+            def get_nodes(pairs):
+                nodes = endpoint_nodes(frames, first)
+                if nodes is not None:
+                    nodes['entries'] = endpoint_entries(frames, first, pairs)
+                return nodes
+        else:
+            transitions_data, _ = parse_transitions_and_rates(output_text)
+            ddg_data = parse_single_ddg(output_text)
+            raw_metrics['fraction_physical'] = parse_fraction_physical_ligand(output_text)
+
+            def get_profile(pairs):
+                return parse_pair_profile(output_text, pairs=pairs)
+
+            def get_holdoff(pairs):
+                return parse_site_holdoff(output_text, pairs=pairs)
+
+            def get_nodes(pairs):
+                nodes = parse_endpoint_nodes(output_text)
+                if nodes is not None:
+                    nodes['entries'] = parse_endpoint_entries(output_text, pairs)
+                return nodes
+        pairs = list(ddg_data.keys())
         # λ-profile signals (barrier / skew / end rewards) are optional: a failure
         # here must not wipe the populations/transitions/DDG parsed around it,
         # so it gets its own guard and the reward falls back per pair.
         try:
-            profile = parse_pair_profile(output_text, pairs=list(ddg_data.keys()))
+            profile = get_profile(pairs)
             for field, key in (('barrier_pairs', 'barrier'), ('skew_pairs', 'skew'),
                                ('end_pairs', 'end'), ('transition_pairs', 'transitions'),
                                ('endpoint_pairs', 'endpoints')):
@@ -239,15 +285,11 @@ def parse_simulation_metrics(output_file: Path) -> dict[str, list]:
         except Exception as err:
             log.debug(f"Pair profile not parsed from {output_file}: {err}")
         try:
-            raw_metrics['site_holdoff'] = parse_site_holdoff(
-                output_text, pairs=list(ddg_data.keys()))
+            raw_metrics['site_holdoff'] = get_holdoff(pairs)
         except Exception as err:
             log.debug(f"Site hold-off not parsed from {output_file}: {err}")
         try:
-            raw_metrics['endpoint_nodes'] = parse_endpoint_nodes(output_text)
-            if raw_metrics['endpoint_nodes'] is not None:
-                raw_metrics['endpoint_nodes']['entries'] = parse_endpoint_entries(
-                    output_text, list(ddg_data.keys()))
+            raw_metrics['endpoint_nodes'] = get_nodes(pairs)
         except Exception as err:
             log.debug(f"Endpoint nodes not parsed from {output_file}: {err}")
 

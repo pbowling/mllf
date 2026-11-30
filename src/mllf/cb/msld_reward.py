@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
+from mllf.file_handling.read_lambda import find_flat_lmd, lambda_statistics, read_lmd
 from mllf.file_handling.read_output import (
     parse_single_population,
     parse_transitions_and_rates,
@@ -110,6 +111,11 @@ def compute_msld_reward_improved(
     # Parse outputs
     population_data = parse_single_population(output_text)
     transitions_data, _ = parse_transitions_and_rates(output_text)
+    lmd = find_flat_lmd(combo_path) if not population_data else None
+    if lmd is not None:
+        # No ``traj lamb print`` in the output: the same tables from the lambda file.
+        stats = lambda_statistics(*read_lmd(lmd))
+        population_data, transitions_data = stats['populations'], stats['transitions']
 
     if not population_data or not transitions_data:
         warnings.warn(f"No population or transition data in {output_file}", stacklevel=2)
