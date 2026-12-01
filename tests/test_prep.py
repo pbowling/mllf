@@ -4,6 +4,7 @@ The 14benz checks compare against msld-py-prep's output for the same ligands:
 tests/samples/prep/14benz_MCS_for_MSLD.txt (its common-core search) and
 examples/minimal/14benz/prep (its build, used by the minimal example).
 """
+import copy
 import re
 from pathlib import Path
 
@@ -205,6 +206,18 @@ def test_compound_varying_at_two_sites_runs_both_sites_together(benz):
     assert any(3 in g.get(1, []) and 4 in g.get(2, []) for g in grouping.groups)
 
 
+def test_fractional_charge_shared_by_a_site_is_not_a_charge_change(benz):
+    # Renormalization can leave every substituent of a site, reference included, with
+    # the same fractional charge; rounding it alone made neutral substituents +1.
+    _, _, hybrid = benz
+    hybrid = copy.deepcopy(hybrid)
+    for sub in hybrid.sites[1]:
+        atom = next(iter(sub.charge))
+        sub.charge[atom] += round(0.74 * MICRO)
+    info = describe(hybrid)
+    assert all(info[(2, m)].charge == 0 for m in range(1, len(hybrid.sites[1]) + 1))
+
+
 def test_charged_substituent_gets_a_charge_changing_pair(benz):
     _, partition, _ = benz
     ligands = read_ligands(LIGANDS, ligand_names(LIGANDS))
@@ -346,6 +359,17 @@ def test_chain_break_is_found(tmp_path):
     _peptide(tmp_path / 'p.pdb', gap_a=6.0)
     records = parse_pdb_records(tmp_path / 'p.pdb')
     assert [(a, b) for a, b, _ in prot.chain_breaks(records)] == [('2', '3')]
+
+
+def test_cysteinate_does_not_break_the_chain(tmp_path):
+    # A deprotonated cysteine (CYM, as at zinc sites) is an amino acid; skipping it
+    # measured residue 1's C to residue 3's N (5.2 A) and reported a break.
+    _peptide(tmp_path / 'p.pdb')
+    records = parse_pdb_records(tmp_path / 'p.pdb')
+    for r in records:
+        if r['resid'] == '2':
+            r['resname'] = 'CYM'
+    assert prot.chain_breaks(records) == []
 
 
 def test_translate_pdb_moves_only_the_coordinates(tmp_path):

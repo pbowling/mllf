@@ -27,10 +27,12 @@ MAX_PEPTIDE_BOND_A = 2.0
 CHARGED_PATCHES = {'first': 'NTER', 'GLY': 'GLYP', 'PRO': 'PROP', 'last': 'CTER'}
 CAPPED_PATCHES = {'first': 'ACE', 'GLY': 'ACE', 'PRO': 'ACP', 'last': 'CT3'}
 
-# CHARMM36 amino acids, with protonation variants. A segment that starts with one
-# gets terminal patches; any other segment (waters, ions, cofactors) gets none.
+# CHARMM36 amino acids, with protonation variants (CYM: deprotonated cysteine, as at
+# zinc sites). chain_breaks checks the peptide bonds between these residues only. A
+# segment that starts with one gets terminal patches; any other segment (waters, ions,
+# cofactors) gets none.
 AMINO_ACIDS = frozenset(
-    'ALA ARG ASN ASP ASPP CYS GLN GLU GLUP GLY HSD HSE HSP ILE LEU LSN LYS MET PHE '
+    'ALA ARG ASN ASP ASPP CYM CYS GLN GLU GLUP GLY HSD HSE HSP ILE LEU LSN LYS MET PHE '
     'PRO SER THR TRP TYR VAL'.split())
 
 

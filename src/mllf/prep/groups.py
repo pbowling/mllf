@@ -71,7 +71,8 @@ class SubstituentInfo:
     size : int
         Heavy atoms it adds to the reference substituent.
     charge : int
-        Its integer charge (e).
+        Its charge relative to the reference substituent, rounded to an integer (e);
+        nonzero only for a substituent that changes the ligand's net charge.
     """
 
     site: int
@@ -163,7 +164,8 @@ def describe(hybrid) -> dict[tuple[int, int], SubstituentInfo]:
 
     A substituent's heavy atoms that coincide with an atom of the same CGenFF type in
     its site's reference substituent (within :data:`SAME_ATOM_A`) are shared scaffold;
-    the rest are what it adds, and they decide its class and size.
+    the rest are what it adds, and they decide its class and size. Its charge is the
+    difference from the reference substituent's.
     """
     out = {}
     for s, site in enumerate(hybrid.sites, start=1):
@@ -179,7 +181,10 @@ def describe(hybrid) -> dict[tuple[int, int], SubstituentInfo]:
                 if not any(t == g.atom_type[a] and np.linalg.norm(x - g.xyz[a]) <= SAME_ATOM_A
                            for t, x in ref_atoms):
                     new.add(a)
-            charge = round(sum(sub.charge.values()) / MICRO)
+            # Relative to the reference: renormalization can leave every substituent of
+            # a site with the same fractional charge (+0.74 e, say), and only a
+            # difference from the reference changes the ligand's net charge.
+            charge = round((sum(sub.charge.values()) - sum(ref.charge.values())) / MICRO)
             label = _label(g, new, _rings(g)) if m > 1 else 'reference'
             out[(s, m)] = SubstituentInfo(s, m, g.name, label, len(new), charge)
     return out

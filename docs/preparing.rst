@@ -41,7 +41,7 @@ What You Need
 
   * in the same frame as the ligands, with the ligands posed in the binding site;
   * CHARMM residue names (``HSD``, ``HSE`` or ``HSP`` for histidine, chosen for each
-    one);
+    one; ``CYM`` for a deprotonated cysteine, as at a zinc site);
   * a segment ID in columns 73–76 for every chain (for example ``PROA``);
   * no missing residues inside a chain. CHARMM bonds every residue to the next, so model
     missing loops first (for example with MODELLER), or split the chain into segments
@@ -156,11 +156,13 @@ of :ref:`Building Groups That Converge`:
   often with a spread of up to 8 added heavy atoms (80–85%) as with none, and less often
   with 9 or more (67%), which ``groups.txt`` flags. Sulfonyl substituents, which trapped
   the groups they shared, get lists of their own when a site is cut anyway.
-* **Charge.** Substituents of different net charge never share a list. Charged ones are
-  grouped by charge without the neutral reference, and a bridge pair links each charged
-  group to the reference. Bridges change the net charge, so they are listed apart
-  (``charge_bridges`` in the configuration) to run as separate perturbations with a
-  charge correction.
+* **Charge.** Substituents of different net charge never share a list. A substituent's
+  charge is counted relative to its site's reference, so a fractional charge that
+  renormalization leaves on every substituent of a site (+0.74 e, say) does not make
+  them charged. Charged ones are grouped by charge without the neutral reference, and a
+  bridge pair links each charged group to the reference. Bridges change the net charge,
+  so they are listed apart (``charge_bridges`` in the configuration) to run as separate
+  perturbations with a charge correction.
 * **Every ligand in some group.** Lists at different sites run together, so a series
   needs as many groups as its most crowded site: the 14benz example (6 and 5
   substituents) is one group, and a series with 8 substituents at each of three sites is
