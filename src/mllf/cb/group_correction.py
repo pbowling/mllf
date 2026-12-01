@@ -10,7 +10,11 @@ but together they can hold an endpoint off:
 * the whole site (``site``): no substituent at the site reaches 0.99 and it
   barely transitions, while another site in the same run samples normally
   (e.g. indolizine site 1: halving the site's x and s let all 8 substituents
-  sample, 103 transitions; zeroing them trapped endpoints).
+  sample, 103 transitions; zeroing them trapped endpoints). Only the pairs
+  holding lambda between their endpoints (``hindsight.edge_between_share`` >=
+  ``hindsight.STRANDED_EDGE_SHARE``) are corrected, and only their per-pair
+  rules are set aside; when no pair does (lambda spread over three or more
+  substituents), every pair at the site.
 
 Pair runs cannot see either, so the correction lives with the group, in
 ``bandit_state[GROUP_KEY]['<system>|<group combo>']``: per directed pair
@@ -38,7 +42,7 @@ from pathlib import Path
 
 import torch
 
-from mllf.cb.hindsight import OFFSET_DIMS, pair_key
+from mllf.cb.hindsight import OFFSET_DIMS, STRANDED_EDGE_SHARE, edge_between_share, pair_key
 from mllf.cb.system_stages import held_off_sites
 
 
@@ -123,10 +127,14 @@ def flagged_sites(saved_data: dict, labels: Sequence[tuple[int, int]], cfg: dict
     """Sites of a group run whose end terms hold an endpoint off.
 
     Returns [{'kind': 'endpoint' | 'site', 'site', 'nodes', 'edges': {(i, j):
-    weight}}]: the directed edges (node indices) whose x[i][j] / s[i][j] are
-    shrunk, weighted 0-1. Endpoint: each partner j -> the held-off substituent
-    v, weighted by j's lambda share over the largest partner's. Site: every
-    directed edge within the site, weight 1."""
+    weight}, 'whole'}]: the directed edges (node indices) whose x[i][j] /
+    s[i][j] are shrunk, weighted 0-1. Endpoint: each partner j -> the held-off
+    substituent v, weighted by j's lambda share over the largest partner's.
+    Site: both directions of each pair holding lambda between its endpoints
+    (weight 1), or, when none does, every directed edge within the site.
+    'whole': the per-pair rules of every pair at the site are set aside for
+    this run (an endpoint, or a site with no such pair), not only the
+    corrected edges'."""
     pops = [float(p) for p in (saved_data.get('populations') or [])]
     trans = _site_transitions(saved_data)
     sites = run_sites(labels)
@@ -138,8 +146,11 @@ def flagged_sites(saved_data: dict, labels: Sequence[tuple[int, int]], cfg: dict
         if (sum(pops[n] for n in nodes if n < len(pops)) <= 0
                 and trans[idx] <= float(cfg['site_max_transitions'])
                 and others and max(others) >= float(cfg['other_min_transitions'])):
-            out[site] = {'kind': 'site', 'site': site, 'nodes': nodes,
-                         'edges': {(i, j): 1.0 for i in nodes for j in nodes if i != j}}
+            held = {(i, j): 1.0 for i in nodes for j in nodes if i != j
+                    and (edge_between_share(saved_data, min(i, j), max(i, j), block_offset)
+                         or 0.0) >= STRANDED_EDGE_SHARE}
+            out[site] = {'kind': 'site', 'site': site, 'nodes': nodes, 'whole': not held,
+                         'edges': held or {(i, j): 1.0 for i in nodes for j in nodes if i != j}}
     for h in held_off_sites(saved_data, cfg):
         v = int(h['dom']) - block_offset
         if not 0 <= v < len(labels) or labels[v][0] in out:
@@ -150,7 +161,7 @@ def flagged_sites(saved_data: dict, labels: Sequence[tuple[int, int]], cfg: dict
             continue
         top = max(shares.values())
         site = labels[v][0]
-        out[site] = {'kind': 'endpoint', 'site': site, 'dom': v,
+        out[site] = {'kind': 'endpoint', 'site': site, 'dom': v, 'whole': True,
                      'nodes': next(n for s, n in sites if s == site),
                      'edges': {(j, v): s / top for j, s in shares.items()}}
     return list(out.values())
@@ -246,7 +257,9 @@ def update_group(state: dict, system: str, combo_name: str, saved_data: dict,
             for j in f['nodes']:
                 if i != j:
                     p = pairs.get(edge_id(system, labels[i], labels[j]))
-                    if p is not None:
+                    # a targeted site keeps its other pairs' rules unless corrected earlier
+                    if p is not None and (f.get('whole', True) or (i, j) in f['edges']
+                                          or _corrected(p)):
                         out['edges'][(i, j)] = _vals(p)
     for _idx, (site, nodes) in enumerate(run_sites(labels)):
         if site in flagged_site_ids:
@@ -313,15 +326,15 @@ def apply_group_values(actions: torch.Tensor, state: dict | None, system: str, c
 def correction_targets(edge_index: torch.Tensor, result: dict, cfg: dict
                        ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """For ``update_group``'s result: ([E, 4] targets, [E, 4] var, [E] mask of
-    edges at a flagged or guarded site). Masked edges get their pair's
-    corrected x / s as targets (sd max(target_sd_frac x |value|,
-    target_sd_min)); their b and c (var inf) and other edges are untouched by
-    the caller."""
+    edges at a flagged or guarded site; at a targeted ``site`` flag, of its
+    corrected edges only). Masked edges get their pair's corrected x / s as
+    targets (sd max(target_sd_frac x |value|, target_sd_min)); their b and c
+    (var inf) and other edges are untouched by the caller."""
     E = edge_index.size(1)
     t = torch.zeros(E, 4, dtype=torch.float64)
     v = torch.full((E, 4), math.inf, dtype=torch.float64)
     mask = torch.zeros(E, dtype=torch.bool)
-    nodes = {n for f in result['flagged'] for n in f['nodes']}
+    nodes = {n for f in result['flagged'] if f.get('whole', True) for n in f['nodes']}
     edges = result['edges']
     frac, floor = float(cfg['target_sd_frac']), float(cfg['target_sd_min'])
     for k in range(E):

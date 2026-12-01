@@ -99,6 +99,16 @@ QUADRATIC_STEP_MAX = 48.0
 # not b, held it, so it gives no b direction and steps c up. A run sampling
 # neither endpoint is stranded mid-way: c flattens too much, so it steps c down.
 PINNED_FRACTION = 0.99
+# On a site of more than two substituents these are judged per pair, from the
+# frames on the pair's edge between its two endpoints (``edge_between_share``):
+# a stranded site steps down only the c of pairs holding at least
+# STRANDED_EDGE_SHARE of the run's frames there (in the stranded groups of
+# unseen_out_nov30 one pair held them all, the pair whose c was too high; the
+# others were bystanders); a site that never crossed steps up only the c of
+# pairs whose lambda moved toward the partner, UNCROSSED_EDGE_SHARE of the
+# frames or more.
+STRANDED_EDGE_SHARE = 0.25
+UNCROSSED_EDGE_SHARE = 0.01
 SKEW_STEP_CAP = 3.0
 END_STEP_CAP = 1.5
 
@@ -784,6 +794,18 @@ def barrier_trapped_c_targets(state: dict, system: str, labels: list[tuple[int, 
     return n_up, n_down
 
 
+def edge_between_share(saved_data: dict, lo: int, hi: int,
+                       block_offset: int = 2) -> float | None:
+    """Share of the run's frames on the pair's edge (lambda_lo + lambda_hi >=
+    0.9) at neither of its endpoints, from ``endpoint_pairs`` and
+    ``endpoint_nodes``; None when the run did not record them."""
+    ep = (saved_data.get('endpoint_pairs') or {}).get(f"{lo + block_offset}_{hi + block_offset}")
+    frames = (saved_data.get('endpoint_nodes') or {}).get('frames')
+    if not ep or not frames:
+        return None
+    return max(ep.get('edge', 0) - ep.get('at_lo', 0) - ep.get('at_hi', 0), 0) / frames
+
+
 def lambda_states(edge_index: torch.Tensor, saved_data: dict, block_offset: int = 2,
                   pinned_fraction: float = PINNED_FRACTION) -> tuple[torch.Tensor, torch.Tensor]:
     """Per edge: was the pair's run pinned at its start, or stranded mid-way?
@@ -796,7 +818,10 @@ def lambda_states(edge_index: torch.Tensor, saved_data: dict, block_offset: int 
     stranded: no substituent on the site sampled (lambda kept between them),
     the sign of a quadratic bias that flattens too much. On a site with more
     than two substituents, a pair neither of whose substituents was sampled
-    while others were is neither: lambda just never reached it.
+    while others were is neither: lambda just never reached it; and on a
+    stranded site only the pairs that held lambda between their endpoints
+    (``edge_between_share`` >= STRANDED_EDGE_SHARE) are stranded, not every
+    pair (runs without the per-pair counts: every pair).
     Returns two [E] bool tensors.
     """
     E = edge_index.size(1)
@@ -814,7 +839,11 @@ def lambda_states(edge_index: torch.Tensor, saved_data: dict, block_offset: int 
         site = sites.get(i, [lo, hi])
         others_sampled = any(_p(n) > 0 for n in site if n not in (lo, hi))
         if _p(lo) <= 0 and _p(hi) <= 0:
-            stranded[k] = not others_sampled
+            if not others_sampled and len(site) > 2:
+                share = edge_between_share(saved_data, lo, hi, block_offset)
+                stranded[k] = share is None or share >= STRANDED_EDGE_SHARE
+            else:
+                stranded[k] = not others_sampled
             continue
         if lo != site[0] or others_sampled:
             continue
@@ -838,7 +867,11 @@ def uncrossed_pairs(edge_index: torch.Tensor, saved_data: dict,
     usually 0 (lambda moves between them through the others), so a pair
     there is flagged only when the whole site never crossed; otherwise a
     substituent lambda moved freely around but never reached says its b is
-    off, which ``linear_hindsight`` already gives as a direction."""
+    off, which ``linear_hindsight`` already gives as a direction. Even then,
+    only pairs whose lambda moved toward the partner (``edge_between_share``
+    >= UNCROSSED_EDGE_SHARE) are flagged: a pair lambda never moved along
+    says nothing about its barrier (runs without the per-pair counts: every
+    pair)."""
     E = edge_index.size(1)
     out = torch.zeros(E, dtype=torch.bool)
     pops = saved_data.get('populations') or []
@@ -853,6 +886,9 @@ def uncrossed_pairs(edge_index: torch.Tensor, saved_data: dict,
         site = sites.get(i, [lo, hi])
         if len(site) > 2:
             T = _site_transitions(saved_data, site, block_offset)
+            share = edge_between_share(saved_data, lo, hi, block_offset)
+            if share is not None and share < UNCROSSED_EDGE_SHARE:
+                continue
         else:
             T = _pair_transitions(saved_data, f"{lo + block_offset}_{hi + block_offset}")
         out[k] = T is not None and T == 0

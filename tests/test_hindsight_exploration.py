@@ -739,3 +739,42 @@ def test_uncrossed_run_steps_c_up_and_leaves_b_alone():
     assert state[OFFSET_KEY][KEY].get('b_bracket') == before.get('b_bracket')
     assert state[OFFSET_KEY][KEY].get('b_streak') == before.get('b_streak')
     assert _c_run(state, 30.0, pinned=bool(mask[0]))[0] == pytest.approx(42.0)
+
+
+# A site of three substituents (nodes 0-2), every pair in both directions.
+EDGES3 = torch.tensor([[0, 1, 0, 2, 1, 2], [1, 0, 2, 0, 2, 1]])
+
+
+def _three_sub_run(pops, between, frames=1000):
+    """``between``: {(lo, hi): (frames at lo, between, at hi)} on that pair's edge."""
+    return {'populations': pops, 'transition_pairs': {'2_3': 0, '2_4': 0, '3_4': 0},
+            'endpoint_nodes': {'frames': frames},
+            'endpoint_pairs': {f'{lo + 2}_{hi + 2}': {'edge': a + m + b, 'at_lo': a,
+                                                      'near_lo': m, 'near_hi': 0, 'at_hi': b}
+                               for (lo, hi), (a, m, b) in between.items()}}
+
+
+def test_stranded_site_steps_only_the_pair_that_held_lambda():
+    from mllf.cb.hindsight import lambda_states
+    run = _three_sub_run([0, 0, 0], {(0, 1): (0, 0, 0), (0, 2): (0, 0, 0), (1, 2): (0, 1000, 0)})
+    _, stranded = lambda_states(EDGES3, run)
+    assert stranded.tolist() == [False, False, False, False, True, True]
+    # without the per-pair counts every pair of the stranded site, as before
+    _, stranded = lambda_states(EDGES3, {'populations': [0, 0, 0]})
+    assert stranded.all()
+
+
+def test_stranded_site_with_lambda_spread_over_three_steps_no_pair():
+    from mllf.cb.hindsight import lambda_states
+    spread = (0, 100, 0)        # 10% of the frames between each pair's endpoints
+    run = _three_sub_run([0, 0, 0], {(0, 1): spread, (0, 2): spread, (1, 2): spread})
+    _, stranded = lambda_states(EDGES3, run)
+    assert not stranded.any()
+
+
+def test_uncrossed_site_flags_only_pairs_lambda_moved_along():
+    from mllf.cb.hindsight import uncrossed_pairs
+    # lambda held at node 0, moving toward node 1 (5% of frames between) but never toward 2
+    run = _three_sub_run([1000, 0, 0], {(0, 1): (950, 50, 0), (0, 2): (1000, 0, 0),
+                                        (1, 2): (0, 0, 0)})
+    assert uncrossed_pairs(EDGES3, run).tolist() == [True, True, False, False, False, False]

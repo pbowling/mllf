@@ -122,3 +122,29 @@ def test_correction_targets_cover_the_site_and_leave_b_c_free():
     assert math.isclose(v[0, ss], (0.1 * 3.4) ** 2)             # sd = 10% of the value
     assert math.isclose(v[0, xs], (0.13) ** 2)
     assert torch.isinf(v[:, :2]).all() and torch.isinf(v[-1]).all()
+
+
+def _site_stuck_on_one_pair():
+    """Site 1 stuck as in _site_stuck, with lambda held between nodes 1 and 2 only."""
+    return {**_site_stuck(), 'endpoint_nodes': {'frames': 1000},
+            'endpoint_pairs': {'3_4': {'edge': 1000, 'at_lo': 0, 'near_lo': 600,
+                                       'near_hi': 400, 'at_hi': 0},
+                               '2_3': {'edge': 0, 'at_lo': 0, 'near_lo': 0, 'near_hi': 0,
+                                       'at_hi': 0}}}
+
+
+def test_whole_site_trigger_corrects_only_the_pair_holding_lambda():
+    (f,) = gc.flagged_sites(_site_stuck_on_one_pair(), LABELS, CFG)
+    assert f['kind'] == 'site' and not f['whole']
+    assert set(f['edges']) == {(1, 2), (2, 1)}
+    # with no pair holding lambda, every pair at the site, as before
+    (f,) = gc.flagged_sites(_site_stuck(), LABELS, CFG)
+    assert f['whole'] and set(f['edges']) == set(SITE1)
+
+
+def test_targeted_site_sets_aside_only_its_corrected_pairs():
+    res = gc.update_group({}, 's', 'group01', _site_stuck_on_one_pair(), LABELS, _applied(),
+                          CFG, 0, 'run_0')
+    edges = SITE1 + [(3, 4)]
+    _, _, mask = gc.correction_targets(_edge_index(edges), res, CFG)
+    assert [e for e, m in zip(edges, mask.tolist()) if m] == [(1, 2), (2, 1)]
