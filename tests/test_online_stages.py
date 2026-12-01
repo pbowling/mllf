@@ -352,6 +352,37 @@ def test_alf_groups_matched_by_content_not_name(tmp_path):
     assert any('matches no substituent' in w for w in warns)
 
 
+def test_alf_group_from_another_prep_matched_by_source_and_types(tmp_path):
+    # mllf prep tags fragments with the ligand name and renumbers atoms in every build;
+    # a group prepared on its own also renormalizes charges against its own substituents
+    prep = tmp_path / 'sysG' / 'prep'
+    prep.mkdir(parents=True)
+    system = [('L27', [('C031', 'CG2R61', -0.115), ('H032', 'HGR61', 0.115)]),
+              ('p1_oh', [('C033', 'CG2R61', 0.11), ('O034', 'OG311', -0.53)]),
+              ('m1_oh', [('C035', 'CG2R61', 0.11), ('O036', 'OG311', -0.53)])]
+    for n, (source, atoms) in enumerate(system, start=1):
+        _rtf(prep / f'site1_sub{n}_pres.rtf', source, atoms)
+    _alf_group(tmp_path, 'sysG_group1', [
+        ('L27', [('C029', 'CG2R61', -0.115), ('H030', 'HGR61', 0.115)]),
+        ('m1_oh', [('C031', 'CG2R61', 0.112), ('O032', 'OG311', -0.532)])])
+    groups, warns = cs.read_alf_groups('sysG', tmp_path / 'pretraining', tmp_path / 'sysG')
+    assert groups == [{1: [1, 3]}]
+    assert any('charges differ by up to 0.002' in w for w in warns)
+
+
+def test_source_and_types_fallback_needs_a_source_tag(tmp_path):
+    prep = tmp_path / 'sysH' / 'prep'
+    prep.mkdir(parents=True)
+    for n, atoms in enumerate([[('C1', 'CG2R61', -0.1)], [('C2', 'CG2R61', -0.2)]], start=1):
+        (prep / f'site1_sub{n}_pres.rtf').write_text(
+            '\n'.join(['* stream', 'PRES S1S1 0.0'] + [f'ATOM {a} {t} {q}' for a, t, q in atoms]))
+    _alf_group(tmp_path, 'sysH_group1', [('7', [('C9', 'CG2R61', -0.1)]),
+                                         ('8', [('C8', 'CG2R61', -0.2)])])
+    groups, warns = cs.read_alf_groups('sysH', tmp_path / 'pretraining', tmp_path / 'sysH')
+    assert groups == []                      # no source tags in the system: nothing to match on
+    assert sum('matches no substituent' in w for w in warns) == 2
+
+
 E = ('5', [('S1', 'SG2R50', -0.5)])
 
 

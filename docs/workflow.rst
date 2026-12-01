@@ -540,7 +540,11 @@ baseline simulate the same substituent sets and their costs compare directly:
 
 Group fragments are matched to the system's by content (source ligand, atom names, types
 and charges) rather than by file name, because a group may be numbered locally
-(``site1_sub1..n``). A site with a single substituent in a group is a fixed substituent
+(``site1_sub1..n``). A group prepared on its own (for example with ``mllf prep`` from its
+own ligands) has renumbered atoms and charges renormalized against its own substituents;
+its fragments are then matched by source ligand and atom types alone, when exactly one of
+the system's substituents has them, with a warning if the charges differ by more than
+0.001 e. A site with a single substituent in a group is a fixed substituent
 rather than a perturbation and is dropped. A system with no ``_group*`` datasets uses its
 single dataset as one group.
 

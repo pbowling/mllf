@@ -498,7 +498,11 @@ read.coor_card('prep/minimized.crd',resid=True)
 
 # dynamics conditions
 if blade:
-    useblade = 'prmc pref 1 iprs 100 prdv 100'
+    # BLaDE's Monte Carlo barostat (1 atm, a volume move every 100 steps) only for NPT runs:
+    # without it BLaDE keeps the box fixed. A vacuum leg (cpt_on False) must not scale its
+    # box, which a lone ligand cannot hold at a pressure (the box drifts until the ligand
+    # meets its own images).
+    useblade = 'prmc pref 1 iprs 100 prdv 100' if cpt_on else True
     gscal = 0.1
     ntrfrq=0
     leap = True

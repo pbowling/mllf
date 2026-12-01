@@ -26,7 +26,10 @@ matched (it may have been re-prepped), with a warning wherever ALF's runs used
 a different file. Some groups were prepared with the
 system's numbering and some with their own (site1_sub1..n), so each fragment
 is matched to the system's by content (source ligand, atom names, types and
-charges), not by name. A site with one substituent in a group is a fixed
+charges), not by name; failing that, by source ligand and atom types alone when
+one substituent has them (another prep of the same series: atoms renumbered,
+charges renormalized against other substituents; differing charges are warned
+about). A site with one substituent in a group is a fixed
 substituent, not a perturbation; it is dropped (the combo keeps that site at
 its first substituent, like any single-site combo). A system without
 ``_group*`` datasets uses its single ALF dataset as one group.
@@ -92,15 +95,57 @@ def _alf_dataset_dirs(system: str, root: Path) -> list[Path]:
         root / name for name in names if any((root / name).glob('run[0-9]*/graph_info.json'))][:1]
 
 
-def _match_fragment(sig: tuple, ours: dict, by_atoms: dict) -> list[tuple[int, int]] | None:
+def fragment_types(path) -> tuple[tuple, tuple]:
+    """((source ligand, sorted atom types), charges in that type order) of a
+    fragment's pres.rtf, without atom names.
+
+    Unlike :func:`rtf_signature`, the source tag may be any name
+    (``(fragment from p1_oh)``, as ``mllf prep`` writes it) and atom names
+    are left out, so a substituent built in another prep of the same series
+    (renumbered atoms, its charges renormalized against other substituents)
+    still has the same key."""
+    source, atoms = None, []
+    with open(path, errors='replace') as f:
+        for line in f:
+            m = re.match(r'\*\s*\(fragment from (\S+)\)', line)
+            if m:
+                source = m.group(1)
+            elif line.startswith('ATOM'):
+                p = line.split()
+                if len(p) >= 4:
+                    try:
+                        atoms.append((p[2], float(p[3])))
+                    except ValueError:
+                        pass
+    atoms.sort()
+    return (source, tuple(t for t, _ in atoms)), tuple(q for _, q in atoms)
+
+
+def _match_fragment(sig: tuple, ours: dict, by_atoms: dict, path=None, by_types=None,
+                    warnings=None, label: str = '') -> list[tuple[int, int]] | None:
     """The system's (site, sub) with this fragment signature; failing that,
-    with the same atoms alone if that is unique."""
-    return ours.get(sig) or (by_atoms.get(sig[1]) if len(by_atoms.get(sig[1], [])) == 1
+    with the same atoms alone if that is unique; failing that (with ``path``
+    and ``by_types``), with the same source ligand and atom types if that is
+    unique, warning when the charges differ."""
+    hits = ours.get(sig) or (by_atoms.get(sig[1]) if len(by_atoms.get(sig[1], [])) == 1
                              else None)
+    if hits or path is None or by_types is None:
+        return hits
+    key, charges = fragment_types(path)
+    found = by_types.get(key, [])
+    if key[0] is None or len(found) != 1:
+        return None
+    hit, ours_q = found[0]
+    dq = max((abs(a - b) for a, b in zip(charges, ours_q)), default=0.0)
+    if dq > 1e-3 and warnings is not None:   # below 0.001 e: rounding of renormalized charges
+        warnings.append(f"{label}: matched {hit} by source ligand {key[0]} and atom types; "
+                        f"charges differ by up to {dq:.3f} e (another renormalization), so "
+                        "ALF's runs used slightly different charges")
+    return [hit]
 
 
 def _alf_core(gdir: Path, group: dict[int, list[int]], ours: dict, by_atoms: dict,
-              warnings: list[str]) -> dict[int, int]:
+              warnings: list[str], by_types: dict | None = None) -> dict[int, int]:
     """{site: sub} held fixed in the core of an ALF group (its
     ``core_subs.json``), in the system's numbering; {} if not recorded.
 
@@ -119,7 +164,8 @@ def _alf_core(gdir: Path, group: dict[int, list[int]], ours: dict, by_atoms: dic
         frag = gdir / rel
         if not frag.exists():
             raise ValueError(f"{gdir.name}: core fragment {frag} (from {path.name}) is missing")
-        hits = _match_fragment(rtf_signature(frag), ours, by_atoms)
+        hits = _match_fragment(rtf_signature(frag), ours, by_atoms, frag, by_types, warnings,
+                               f'{gdir.name}: core fragment {rel}')
         if not hits:
             raise ValueError(f"{gdir.name}: core fragment {rel} matches no substituent of the "
                              "system, so its core cannot be replicated")
@@ -150,12 +196,15 @@ def read_alf_groups(system: str, alf_root, input_dir, with_core: bool = False):
     prep = Path(input_dir) / 'prep'
     ours: dict[tuple, list[tuple[int, int]]] = {}
     by_atoms: dict[tuple, list[tuple[int, int]]] = {}
+    by_types: dict[tuple, list[tuple[tuple[int, int], tuple]]] = {}
     for f in prep.glob('site*_sub*_pres.rtf'):
         m = re.match(r'site(\d+)_sub(\d+)_', f.name)
         if m:
             sig = rtf_signature(f)
             ours.setdefault(sig, []).append((int(m.group(1)), int(m.group(2))))
             by_atoms.setdefault(sig[1], []).append((int(m.group(1)), int(m.group(2))))
+            key, charges = fragment_types(f)
+            by_types.setdefault(key, []).append(((int(m.group(1)), int(m.group(2))), charges))
     groups, cores, warnings = [], [], []
     for gdir in _alf_dataset_dirs(system, root):
         info_path = next((r / 'graph_info.json'
@@ -183,7 +232,8 @@ def read_alf_groups(system: str, alf_root, input_dir, with_core: bool = False):
                 warnings.append(f"{gdir.name}: {label}: ALF's runs used a different fragment "
                                 f"({src}) than the dataset's prep copy; its ALF biases and cost "
                                 "are not for this substituent")
-            hits = _match_fragment(sig, ours, by_atoms)
+            hits = _match_fragment(sig, ours, by_atoms, use, by_types, warnings,
+                                   f'{gdir.name}: {label}')
             if not hits:
                 warnings.append(f"{gdir.name}: {label} ({Path(src).name}) matches no substituent "
                                 f"in {prep}; dropped")
@@ -199,7 +249,7 @@ def read_alf_groups(system: str, alf_root, input_dir, with_core: bool = False):
             del group[site]
         if group:
             groups.append(group)
-            cores.append(_alf_core(gdir, group, ours, by_atoms, warnings))
+            cores.append(_alf_core(gdir, group, ours, by_atoms, warnings, by_types))
     if with_core:
         return groups, cores, warnings
     return groups, warnings
