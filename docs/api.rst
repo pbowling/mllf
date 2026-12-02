@@ -146,4 +146,5 @@ the author's ``bowling_style.py``, kept unchanged.
    mllf.analysis.pretrain
    mllf.analysis.pretrain_data
    mllf.analysis.pretrain_plots
+   mllf.analysis.structures
    mllf.analysis.common

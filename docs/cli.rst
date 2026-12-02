@@ -71,7 +71,8 @@ These commands build and evaluate the model itself (:doc:`workflow`,
    * - ``scout``
      - Runs the scouting simulations before a stage, and summarizes them.
    * - ``analyze``
-     - Draws the figures and writes the report of a pretrained model or an online run.
+     - Draws the figures and writes the report of a pretrained model or an online run,
+       or the structures of a system's ligands (:ref:`Structures of a System`).
 
 For example:
 
@@ -84,6 +85,7 @@ For example:
    mllf scout workflow.yaml --out scouting --wait
    mllf analyze pretrain models/14benz
    mllf analyze online workflow.yaml
+   mllf analyze structures systems/14benz_solv --embeddings
 
 Output and Verbosity
 --------------------

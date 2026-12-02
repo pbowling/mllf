@@ -2,7 +2,8 @@ Analysis
 ========
 
 ``mllf analyze`` draws the figures and writes the report of a pretrained model or an
-online-training run. Each analysis writes one directory:
+online-training run, and draws the structures of a system's ligands (`Structures of a
+System`_). Each model or run analysis writes one directory:
 
 * ``figures/``: each figure as a PNG (``--format pdf`` for a vector PDF with editable
   text; ``--grayscale`` adds a grayscale PNG, to check print legibility), in a single
@@ -119,6 +120,52 @@ to ``<run dir>/analysis_sampling``.
 
 The report gives the systems and groups converged by each method, the simulated time to
 convergence and in all, run outcomes, and the last epoch's success.
+
+.. _Structures of a System:
+
+Structures of a System
+----------------------
+
+``mllf analyze structures`` draws a system's ligands from its prep, the files its
+simulations read, as the series figures of MSλD papers show them:
+
+.. code-block:: bash
+
+   mllf analyze structures training/systems/luis_mcl1_solvent --out structures
+   mllf analyze structures systems/benz_solv systems/benz_prot --embeddings
+
+Give one or more system directories (holding ``prep/``) or prep directories. For each,
+the command writes to ``--out`` (default ``structures/``):
+
+``<system>_rgroups``
+   The default style (``--style rgroups``): the core with R\ :sub:`1`, R\ :sub:`2` ...
+   where the substituents attach, then each site's substituents as R groups on a wavy
+   bond, every one attached the way the core's R bond points. The core is the largest substructure every ligand shares, with whole
+   rings only, and each site gets one R: a ring the site decorates, or a ring a
+   substituent is fused onto, goes into the R group, so a site that varies a phenyl's
+   ortho, meta and para positions shows each whole aryl at R\ :sub:`1`. Groups are
+   assigned to sites from the prep's atom names, so a symmetric core cannot swap them.
+   ``--core msld`` draws the hybrid ligand's own partition instead: its core, whose
+   atoms carry identical charges in every ligand, and each substituent's fragment. A
+   series with no common core (ring systems replaced whole) gets that partition too.
+``<system>_ligands``
+   With ``--style ligands`` (or ``both``): every substituent as the whole ligand it
+   makes, the other sites at their reference substituent, the core atoms shaded and in
+   the same place in every panel.
+``<system>_embedding`` and ``.csv``
+   With ``--embeddings``: each substituent's Uni-Mol ligand embedding, the input the
+   model reads for it, on the first two principal components, one marker per site and
+   each point numbered as in the structure figures; the CSV holds the projection.
+   Embedding needs the Uni-Mol weights; embeddings are cached in ``<out>/cache``, so a
+   rerun only draws.
+
+Bond orders and formal charges are assigned from each ligand's 3D coordinates, bonds
+and net charge, since the topologies hold none; stereochemistry is not drawn. Elements
+come from the atom types' ``MASS`` lines in the prep and in ``--toppar`` (default
+``$CHARMM_TOPPAR``). O, N, S, P and the halogens are drawn in element colours
+(``--bw`` for black only). Figures are written as SVG, PNG and PDF (``--formats``),
+three structures to a row (``--per-row``); the PDF needs ``cairosvg`` or ``rsvg-convert``,
+and the SVG is vector too.
 
 Running the Analysis Automatically
 ----------------------------------

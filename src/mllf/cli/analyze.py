@@ -2,6 +2,7 @@
 online-training run (``mllf.analysis``)."""
 import argparse
 import logging
+import os
 from pathlib import Path
 
 
@@ -12,6 +13,7 @@ EPILOG = ('Examples:\n'
           '  mllf analyze online online_1.yaml --pretraining-root ../pretraining\n'
           '  mllf analyze online online_1.yaml --only success_over_epochs stage_timeline\n'
           '  mllf analyze pretrain models/pretraining_Nov02b\n'
+          '  mllf analyze structures training/systems/luis_mcl1_solvent --embeddings\n'
           'Each writes figures/ (PNG, or PDF with --format pdf), tables/ (CSV) and '
           'report.txt.\n'
           'Needs matplotlib, pandas and pillow: pip install "mllf[analysis]".')
@@ -76,6 +78,46 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                         'read at random (default 10; 0: every run, hours for a full set)')
     _common(p)
 
+    p = sub.add_parser('structures', help="a system's substituents, drawn from its prep",
+                       description="Structure figures of each system's hybrid ligand, from its "
+                                   'prep: the core with R1, R2 ... at the sites above each '
+                                   "site's substituents (<name>_rgroups, the default style), "
+                                   'every substituent as the whole ligand with the core shaded '
+                                   '(<name>_ligands, --style ligands or both) and, with '
+                                   "--embeddings, the substituents' Uni-Mol ligand embeddings "
+                                   'on two principal components (<name>_embedding, numbered as '
+                                   'the structures).')
+    p.add_argument('systems', nargs='+', metavar='SYSTEM',
+                   help='system directories (holding prep/) or prep directories')
+    p.add_argument('--out', default='structures', metavar='DIR',
+                   help='output directory (default: structures)')
+    p.add_argument('--toppar', default=os.environ.get('CHARMM_TOPPAR'), metavar='DIR',
+                   help='CHARMM toppar directory, for the elements of atom types the prep '
+                        'does not define (default: $CHARMM_TOPPAR)')
+    p.add_argument('--formats', nargs='+', choices=('svg', 'png', 'pdf'),
+                   default=['svg', 'png', 'pdf'],
+                   help='structure figure formats (default: svg png pdf; pdf needs cairosvg '
+                        'or rsvg-convert)')
+    p.add_argument('--per-row', type=int, default=3, metavar='N',
+                   help='structures per row (default 3)')
+    p.add_argument('--core', choices=('chemical', 'msld'), default='chemical',
+                   help="the R-group figure's core: 'chemical', the scaffold every ligand "
+                        "shares with R labels at the varied positions (default), or 'msld', "
+                        "the hybrid ligand's own core and fragments")
+    p.add_argument('--style', choices=('rgroups', 'ligands', 'both'), default='rgroups',
+                   help="'rgroups': the core with R1, R2 ... and each site's R groups "
+                        "(default); 'ligands': every substituent as the whole ligand, core "
+                        "atoms shaded; 'both'")
+    p.add_argument('--bw', action='store_true',
+                   help='draw every atom in black (default: O, N, S, P and halogens in '
+                        'element colours)')
+    p.add_argument('--embeddings', action='store_true',
+                   help='also embed every substituent with Uni-Mol and plot the embeddings '
+                        '(needs the analysis extras; cached in <out>/cache)')
+    p.add_argument('--no-other-sites', action='store_true',
+                   help="embed each substituent without the other sites' references "
+                        '(default: with them, as models with unimol.ligand_other_sites)')
+
 
 def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument('--format', choices=('png', 'pdf'), default='png', dest='fmt',
@@ -94,6 +136,8 @@ def run(args: argparse.Namespace) -> int:
     from mllf.analysis.common import require_plotting
     from mllf.cli.common import UsageError
     from mllf.log import log_to_file
+    if args.target == 'structures':
+        return _structures(args, UsageError)
     try:
         require_plotting()
     except ImportError as e:
@@ -128,6 +172,44 @@ def run(args: argparse.Namespace) -> int:
                          fmt=args.fmt, grayscale=args.grayscale,
                          dataset_stats=args.dataset_stats,
                          similarity_full=args.similarity_full)
+    return 0
+
+
+def _structures(args: argparse.Namespace, error) -> int:
+    from mllf.analysis import structures as st
+    from mllf.log import log_to_file
+    out = Path(args.out)
+    if args.embeddings:
+        from mllf.analysis.common import require_plotting
+        try:
+            require_plotting()
+        except ImportError as e:
+            raise error(str(e))
+    with log_to_file(out / 'analysis.log'):
+        for system in args.systems:
+            try:
+                series = st.read_series(system, toppar=args.toppar)
+            except FileNotFoundError as e:
+                raise error(str(e))
+            files = []
+            if args.style in ('rgroups', 'both'):
+                files += st.rgroup_figure(series, out / f'{series.name}_rgroups', args.formats,
+                                          args.per_row, core=args.core, color=not args.bw)
+            if args.style in ('ligands', 'both'):
+                files += st.ligand_figure(series, out / f'{series.name}_ligands', args.formats,
+                                          args.per_row, color=not args.bw)
+            if args.embeddings:
+                keys, X = st.substituent_embeddings(
+                    series, ligand_other_sites=not args.no_other_sites,
+                    cache_dir=out / 'cache' / series.name)
+                figs, table = st.embedding_figure(
+                    series, keys, X, out / f'{series.name}_embedding',
+                    [f for f in args.formats if f in ('pdf', 'png')] or ['pdf'])
+                table.to_csv(out / f'{series.name}_embedding.csv', index=False)
+                files += figs + [out / f'{series.name}_embedding.csv']
+            n = sum(len(v) for v in series.subs.values())
+            log.info(f'{series.name}: {len(series.sites)} site(s), {n} substituents; wrote '
+                     + ', '.join(f.name for f in files))
     return 0
 
 
