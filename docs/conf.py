@@ -51,6 +51,7 @@ exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store']
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#options-for-html-output
 
 html_static_path = ['_static']
+html_css_files = ['custom.css']
 
 # configuration for sphinxcontrib-bibtex
 bibtex_bibfiles = ['references.bib']

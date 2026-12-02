@@ -1,0 +1,27 @@
+/* The RTD theme forces table cells onto one line, so long cells (such as the System
+   column on the systems page) push the other columns off screen. Let them wrap. */
+.wy-table-responsive table td,
+.wy-table-responsive table th {
+    white-space: normal;
+}
+
+/* Collapsible structure figures (systems.rst). The raw-HTML <details> blocks follow one
+   another with nothing between them, so each needs its own room, and so does the heading
+   of the section after the last one. */
+.rst-content details {
+    display: block;
+    margin: 0.4em 0 1.2em;
+}
+.rst-content details > summary {
+    cursor: pointer;
+    padding: 0.2em 0;
+}
+.rst-content details figure {
+    margin: 0.6em 0 0.2em;
+}
+
+/* Sections run together where one ends in a figure; give every heading room above. */
+.rst-content h2,
+.rst-content h3 {
+    margin-top: 1.8em;
+}

@@ -28,8 +28,8 @@ Where to start
 
 The pages under *Developing the model* are for training or changing the model itself:
 how it learns (:doc:`cb_setup`), the full workflow reference (:doc:`workflow`),
-pretraining (:doc:`cb_pretraining`) and the analysis of a model or a training run
-(:doc:`analysis`).
+pretraining (:doc:`cb_pretraining`), the systems it trains and is tested on
+(:doc:`systems`) and the analysis of a model or a training run (:doc:`analysis`).
 
 .. toctree::
    :maxdepth: 2
@@ -49,6 +49,7 @@ pretraining (:doc:`cb_pretraining`) and the analysis of a model or a training ru
    cb_setup
    workflow
    cb_pretraining
+   systems
    analysis
    unimol_representation
    file_handling
