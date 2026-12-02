@@ -9,6 +9,7 @@
    .. autosummary::
    
       build_combo_sets
+      fragment_types
       group_combo_info
       group_pairs
       is_group_combo

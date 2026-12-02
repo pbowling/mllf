@@ -8,6 +8,9 @@
 
    .. autosummary::
    
+      endpoint_entries
+      endpoint_nodes
+      pair_profile
       parse_endpoint_entries
       parse_endpoint_nodes
       parse_fraction_physical_ligand
@@ -19,5 +22,6 @@
       parse_site_holdoff
       parse_transitions_and_rates
       resolve_output_file
+      site_holdoff
       terminated_normally
    

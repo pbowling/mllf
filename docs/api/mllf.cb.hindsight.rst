@@ -15,6 +15,7 @@
       combo_node_labels
       depth_config
       depth_end_hindsight
+      edge_between_share
       edge_slot
       end_hindsight
       endpoint_depth
