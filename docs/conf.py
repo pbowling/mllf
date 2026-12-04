@@ -44,7 +44,8 @@ except ImportError:
     html_theme = 'alabaster'
 
 templates_path = ['_templates']
-exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store']
+# style.md is the contributors' word list, not a page of the documentation
+exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store', 'style.md']
 
 
 # -- Options for HTML output -------------------------------------------------
