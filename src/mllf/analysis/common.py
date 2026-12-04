@@ -3,6 +3,7 @@ directory (figures, tables, report) and a small pickle cache."""
 import logging
 import os
 import pickle
+import re
 import tempfile
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
@@ -51,6 +52,132 @@ def system_order(systems: Iterable[str], env: dict[str, str] | None = None) -> l
     env = env or {}
     rank = {e: i for i, e in enumerate(ENVIRONMENTS)}
     return sorted(set(systems), key=lambda s: (rank[env.get(s) or environment_of(s)], s))
+
+
+SPLIT_ENVIRONMENTS_FROM = 15    # systems; fewer share one panel
+
+
+def environment_panels(systems: Iterable[str], env: dict[str, str] | None = None,
+                       split_from: int = SPLIT_ENVIRONMENTS_FROM
+                       ) -> list[tuple[str, list[str]]]:
+    """[(environment, its systems in ``system_order``)] for each environment
+    (vacuum, solvent, protein) that has any of ``systems``; with fewer than
+    ``split_from`` systems, one panel [('', all of them)]."""
+    env = env or {}
+    order = system_order(systems, env)
+    if len(order) < split_from:
+        return [('', order)]
+    panels = [(e, [s for s in order if (env.get(s) or environment_of(s)) == e])
+              for e in ENVIRONMENTS]
+    return [(e, ss) for e, ss in panels if ss]
+
+
+_ENV_TOKEN_RE = re.compile(r'_(?:vac|vacuum|gas|solvent|solv|water|protein|prot)(?=_|$)')
+
+
+def short_name(system: str) -> str:
+    """The system's name without its environment token (``biovia_cdk21_vacuum``
+    -> ``biovia_cdk21``, ``abl_protein_mutant`` -> ``abl_mutant``), for panels
+    already headed by the environment."""
+    return _ENV_TOKEN_RE.sub('', system, count=1) or system
+
+
+def panel_title(name: str, detail: str = '', width: int = 26) -> str:
+    """A small-panel title: ``name`` broken at underscores to lines of at
+    most ``width`` characters, then ``detail`` on its own line."""
+    lines, line = [], ''
+    for part in name.split('_'):
+        piece = f'{line}_{part}' if line else part
+        if line and len(piece) > width:
+            lines.append(line + '_')
+            line = part
+        else:
+            line = piece
+    lines.append(line)
+    return '\n'.join(lines + ([detail] if detail else []))
+
+
+def env_panel_axes(plt, panels: list[tuple[str, list[str]]], row_in: float = 0.3):
+    """(figure, axes) for ``environment_panels``: side by side, double width
+    when split, every panel as tall as the longest so rows line up."""
+    rows = max(len(ss) for _, ss in panels)
+    fig = plt.figure(figsize=(env_panel_width(panels), row_in * rows + 1.6))
+    return fig, env_axes_in(fig, panels)
+
+
+def env_panel_width(panels) -> float:
+    """Figure width (inches): wider than double width for side-by-side
+    environment panels, one and a half otherwise."""
+    from mllf.analysis import style as bs
+    return 1.15 * bs.WIDTHS['double'] if len(panels) > 1 else bs.WIDTHS['onehalf']
+
+
+def env_axes_in(container, panels) -> list:
+    """One axes per environment panel, side by side in ``container`` (a
+    figure or subfigure), every panel as tall as the longest."""
+    rows = max(len(ss) for _, ss in panels)
+    axes = list(container.subplots(1, len(panels), squeeze=False)[0])
+    for ax in axes:
+        ax.set_ylim(rows - 0.5, -0.5)
+    return axes
+
+
+def env_panel_labels(ax, environment: str, systems: list[str]) -> None:
+    """System tick labels (short names under an environment heading) and the
+    heading."""
+    ax.set_yticks(range(len(systems)))
+    ax.set_yticklabels([short_name(s) for s in systems] if environment else systems)
+    if environment:
+        ax.set_title(environment.capitalize())
+
+
+def finish_env_panels(fig, axes, shared_x: bool, xlabel: str) -> None:
+    """Every panel from 0: to its own data (labels' headroom included) or,
+    with ``shared_x``, to the widest panel's; a few ticks each; one x label."""
+    from matplotlib.ticker import MaxNLocator
+    top = max(ax.dataLim.x1 for ax in axes)
+    for ax in axes:
+        ax.set_xlim(0, top if shared_x else ax.dataLim.x1)
+        ax.xaxis.set_major_locator(MaxNLocator(nbins=4 if len(axes) > 1 else 6))
+    engine = fig.get_layout_engine()
+    if engine is not None and hasattr(engine, 'set'):
+        engine.set(h_pad=0.08)                   # room between the legend and headings
+    if len(axes) > 1:
+        from mllf.analysis import style as bs
+        bs.shared_label(fig, axes, xlabel, axis='x')
+    else:
+        axes[0].set_xlabel(xlabel)
+
+
+def group_count_order(grp_df, env: dict[str, str] | None = None) -> list[str]:
+    """The systems of a per-group table (one row per group) by their number
+    of groups, then environment and name, so the panels of a row of
+    ``group_panel_axes`` mostly have the same number of groups."""
+    counts = grp_df.groupby('system').size()
+    rank = {s: k for k, s in enumerate(system_order(counts.index, env))}
+    return sorted(counts.index, key=lambda s: (int(counts[s]), rank[s]))
+
+
+def group_panel_axes(plt, counts: list[int], ncols: int = 3, row_in: float = 0.3,
+                     extra_in: float = 1.0):
+    """(figure, one axes per system) for per-group panels: ``ncols`` to a
+    row, each panel as tall as its own group count (``counts``) at one bar
+    thickness, top-aligned, blank space below the shorter panels of a row."""
+    from mllf.analysis import style as bs
+    nrows = -(-len(counts) // ncols)
+    heights = [max(counts[r * ncols:(r + 1) * ncols]) for r in range(nrows)]
+    fig = plt.figure(figsize=(bs.WIDTHS['double'],
+                              sum(row_in * h + 0.9 for h in heights) + extra_in))
+    gs = fig.add_gridspec(nrows, ncols, height_ratios=heights)
+    axes = []
+    for k, n in enumerate(counts):
+        cell, top = gs[k // ncols, k % ncols], heights[k // ncols]
+        if n < top:
+            cell = cell.subgridspec(2, 1, height_ratios=[n, top - n], hspace=0)[0]
+        ax = fig.add_subplot(cell)
+        ax.set_ylim(n - 0.5, -0.5)
+        axes.append(ax)
+    return fig, axes
 
 
 def load_cache(path: Path) -> dict:

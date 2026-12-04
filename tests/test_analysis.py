@@ -103,6 +103,31 @@ def test_convergence_counts_ns_until_each_side_passes(tmp_path):
     assert grp_df.iloc[0]['alf_dataset'] is None
 
 
+def test_cutoff_drops_later_runs_and_reopens_a_later_convergence(tmp_path):
+    g = 'group01_site1_subs_1_2_3'
+    ledger = {f'sim/sysA/{g}/run_00{e}': {'system': 'sysA', 'kind': 'train', 'epoch': e,
+                                          'ns': 1.0} for e in range(4)}
+    state = {'sysA': {'done': True, 'converged': True,
+                      'groups_done': {g: f'sim/sysA/{g}/run_003'},
+                      'history': [{'stage': 'groups_only', 'epochs': 4, 'ended_epoch': 3,
+                                   'reason': 'criterion'}]}}
+    data = _data(tmp_path, ledger, state)
+    data.epochs = pd.DataFrame({'epoch': range(4)})
+    data.stage_rows = pd.DataFrame({'epoch': range(4), 'system': ['sysA'] * 4})
+    od.truncate_epochs(data, 2)
+    assert list(data.epochs['epoch']) == [0, 1, 2] and len(data.stage_rows) == 3
+    assert len(data.ledger) == 3
+    st = data.stage_state['sysA']
+    assert not st['converged'] and not st['done'] and st['groups_done'] == {}
+    assert st['history'][0]['reason'] is None
+    s = od.convergence_tables(data, {})[0].iloc[0]
+    assert not s['mllf_converged'] and s['mllf_ns'] == pytest.approx(3.0)
+    # a convergence at or before the cutoff stands
+    data = _data(tmp_path, ledger, state)
+    od.truncate_epochs(data, 3)
+    assert data.stage_state['sysA']['converged']
+
+
 def test_alf_runs_judged_by_the_production_test():
     frames = FRAMES_PER_NS          # 1 simulated ns: 0.75 ns of production
     res = {'populations': {'2': {'counts': {'0.99': 0.30 * frames}},
@@ -281,3 +306,39 @@ def test_free_energy_panels_share_a_range_covering_every_curve():
         assert ax._bowling_no_snap
     top = [ax for ax in axes if ax not in pairs]
     assert all(ax.get_ylim()[1] >= 4.6 for ax in top)
+
+
+def test_environment_panels_split_from_fifteen_systems():
+    from mllf.analysis.common import environment_panels
+    few = ['b_vac', 'a_solvent', 'c_protein']
+    assert environment_panels(few) == [('', ['b_vac', 'a_solvent', 'c_protein'])]
+    many = [f's{k:02d}_vac' for k in range(8)] + [f's{k:02d}_protein' for k in range(7)]
+    panels = environment_panels(many)
+    assert [e for e, _ in panels] == ['vacuum', 'protein']        # no empty solvent panel
+    assert [len(ss) for _, ss in panels] == [8, 7]
+
+
+def test_convergence_systems_one_panel_per_environment():
+    systems = [f's{k:02d}_vac' for k in range(8)] + [f's{k:02d}_solvent' for k in range(8)]
+    sys_df = pd.DataFrame({'system': systems, 'mllf_ns': 1.0, 'mllf_converged': True,
+                           'alf_ns': [2.0] * 8 + [40.0] * 8, 'alf_converged': False})
+    fig = op.convergence_systems(sys_df, {})
+    panels = [ax for ax in fig.axes if ax.get_title()]
+    assert [ax.get_title() for ax in panels] == ['Vacuum', 'Solvent']
+    assert [t.get_text() for t in panels[0].get_yticklabels()][:2] == ['s00', 's01']
+    lo, hi = (ax.get_xlim()[1] for ax in panels)
+    assert 2.0 <= lo < 40.0 <= hi                                  # each its own range
+    fig = op.convergence_systems(sys_df, {}, shared_x=True)
+    assert len({ax.get_xlim() for ax in fig.axes if ax.get_title()}) == 1
+
+
+def test_short_names_and_wrapped_panel_titles():
+    from mllf.analysis.common import panel_title, short_name
+    assert short_name('biovia_cdk21_vacuum') == 'biovia_cdk21'
+    assert short_name('abl_protein_mutant') == 'abl_mutant'
+    assert short_name('14benz_solv') == '14benz'
+    assert short_name('abl_water') == 'abl'
+    assert panel_title('luis_thrombin_protein', '2/3 groups') == 'luis_thrombin_protein\n2/3 groups'
+    lines = panel_title('a_very_long_system_name_for_a_panel', width=12).split('\n')
+    assert all(len(line) <= 13 for line in lines) and ''.join(lines) == \
+        'a_very_long_system_name_for_a_panel'

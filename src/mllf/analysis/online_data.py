@@ -80,6 +80,7 @@ class OnlineData:
     # 'sampling': every substituent sampled once, one run (balance_test (0, 0))
     group_test_mode: str = 'stage'
     balance_test: tuple[float, int] = (0.5, 10)
+    last_epoch: int | None = None             # analysis cut off after this epoch
 
     @property
     def systems(self) -> list[str]:
@@ -156,13 +157,15 @@ class OnlineData:
 
 
 def load_online(config: dict, run_dir=None, group_test: str = 'stage',
-                balance_test: tuple[float, int] = (0.5, 10)) -> OnlineData:
+                balance_test: tuple[float, int] = (0.5, 10),
+                last_epoch: int | None = None) -> OnlineData:
     """Read a run's outputs; ``run_dir`` defaults to the config's output.base_dir.
     The config gets training's defaults first (``with_hindsight_defaults``,
     e.g. each stage's group_pass_window), so runs are judged as training
     judged them (``group_test`` 'stage'), or by the balance test at
     ``balance_test`` ('balance'), or by every substituent sampled once
-    ('sampling')."""
+    ('sampling'). ``last_epoch`` cuts the run off after that epoch
+    (``truncate_epochs``)."""
     if group_test not in ('stage', 'balance', 'sampling'):
         raise ValueError("group_test must be 'stage', 'balance' or 'sampling', "
                          f"not {group_test!r}")
@@ -192,7 +195,43 @@ def load_online(config: dict, run_dir=None, group_test: str = 'stage',
                       validation=val, scouting_ns=scouting_ns, group_test_mode=group_test,
                       balance_test=(float(balance_test[0]), int(balance_test[1])))
     _attach_combo_sets(data)
+    if last_epoch is not None:
+        truncate_epochs(data, last_epoch)
     return data
+
+
+def truncate_epochs(data: OnlineData, last_epoch: int) -> None:
+    """Drop everything after epoch ``last_epoch`` (counted from 0): epoch and
+    stage rows, ledger runs (scouting kept), groups that passed later, and a
+    stage that ended later is treated as still open (not converged)."""
+    data.epochs = data.epochs[data.epochs['epoch'] <= last_epoch].reset_index(drop=True) \
+        if not data.epochs.empty else data.epochs
+    if not data.stage_rows.empty:
+        data.stage_rows = data.stage_rows[data.stage_rows['epoch'] <= last_epoch] \
+            .reset_index(drop=True)
+    full = data.ledger
+    data.ledger = {rd: rec for rd, rec in full.items() if int(rec.get('epoch', 0)) <= last_epoch}
+
+    def pass_epoch(rd, st):
+        e = _pass_epoch(rd, st)                    # -1 for scouting
+        return e if e == -1 or rd not in full else int(full[rd].get('epoch', 0))
+
+    data.stage_state = dict(data.stage_state)
+    for sysn, st in list(data.stage_state.items()):
+        st = dict(st)
+        passed = st.get('groups_done') or {}
+        if passed:
+            st['groups_done'] = {g: rd for g, rd in passed.items()
+                                 if (pass_epoch(rd, st) or 0) <= last_epoch}
+        history = [dict(h) for h in st.get('history') or []
+                   if (h.get('ended_epoch') is None
+                       or h['ended_epoch'] - h.get('epochs', 0) < last_epoch)]
+        if history and (history[-1].get('ended_epoch') or -1) > last_epoch:
+            history[-1].update(ended_epoch=None, reason=None)
+            st.update(done=False, converged=False)
+        st['history'] = history
+        data.stage_state[sysn] = st
+    data.last_epoch = last_epoch
 
 
 def _read_json(path: Path):
@@ -360,7 +399,11 @@ def _read_run(run_dir: Path) -> dict | None:
     if out.exists():
         from mllf.cli.collect_pretraining_data import parse_output_file
         from mllf.pretrain.rewards import _extract_highest_lambda_counts
-        sr = parse_output_file(out, run_dir)
+        try:
+            sr = parse_output_file(out, run_dir)
+        except (ValueError, OSError) as err:     # e.g. a crashed run's truncated .lmd
+            log.warning(f"Could not read {out}: {err}")
+            return None
         if sr:
             tr = sr.get('transitions') or {}
             return {'populations': _extract_highest_lambda_counts(sr.get('populations', {})),

@@ -37,7 +37,8 @@ def analyze_online(config: dict, out_dir, run_dir=None, pretraining_root=None,
                    workers: int = 8, rescan: bool = False,
                    free_energy: Sequence[str] | None = None, fmt: str = 'png',
                    grayscale: bool = False, group_test: str = 'stage',
-                   balance_test: tuple[float, int] = (0.5, 10)) -> Path:
+                   balance_test: tuple[float, int] = (0.5, 10),
+                   last_epoch: int | None = None, shared_x: bool = False) -> Path:
     """Write the figures, tables and report of an online run; returns the
     report's path. ``free_energy``: None skips the free-energy profiles, an
     empty list draws them for every system, a list of names for those.
@@ -45,7 +46,8 @@ def analyze_online(config: dict, out_dir, run_dir=None, pretraining_root=None,
     test where the stage uses it), 'balance' by the balance test at
     ``balance_test`` (min_population_ratio, min_site_transitions), 'sampling'
     by every substituent sampled once in one run; ALF's runs are judged by the
-    same test."""
+    same test. ``last_epoch``: analyze only through that epoch (counted from 0).
+    ``shared_x``: one x range for convergence_systems' environment panels."""
     import pandas as pd
 
     from mllf.analysis import online_data as od
@@ -53,11 +55,13 @@ def analyze_online(config: dict, out_dir, run_dir=None, pretraining_root=None,
     from mllf.analysis import style as bs
     from mllf.analysis.common import load_cache, save_cache
     bs.apply_style()
-    data = od.load_online(config, run_dir, group_test=group_test, balance_test=balance_test)
+    data = od.load_online(config, run_dir, group_test=group_test, balance_test=balance_test,
+                          last_epoch=last_epoch)
     out = Output(out_dir, only=_expand(only), fmt=fmt, grayscale=grayscale)
     cache_path = out.dir / 'cache' / 'runs.pkl'
     cache = {} if rescan else load_cache(cache_path)
-    key = (od.SCAN_VERSION, len(data.ledger), data.group_test_mode, data.balance_test)
+    key = (od.SCAN_VERSION, len(data.ledger), data.group_test_mode, data.balance_test,
+           last_epoch)
     if cache.get('key') != key or 'runs' not in cache:
         cache = {'key': key, 'runs': od.scan_runs(data, workers)}
         save_cache(cache_path, cache)
@@ -83,7 +87,8 @@ def analyze_online(config: dict, out_dir, run_dir=None, pretraining_root=None,
     totals = {s: len(g) for s, g in data.group_combos.items()}
     out.figure('stage_timeline', lambda: op.stage_timeline(data.stage_rows, data.stage_state,
                                                            data.stage_names, data.env, totals))
-    out.figure('convergence_systems', lambda: op.convergence_systems(sys_df, data.env))
+    out.figure('convergence_systems',
+               lambda: op.convergence_systems(sys_df, data.env, shared_x=shared_x))
     pages = op.convergence_group_pages(grp_df, data.env)
     for k, systems in enumerate(pages, start=1):
         name = 'convergence_groups' if len(pages) == 1 else f'convergence_groups/part{k}'
@@ -161,7 +166,10 @@ def report_text(data, runs, sys_df, grp_df, out: Output, pd) -> str:
         desc = (f"balance (each substituent >= {test[1]:g} / n of its site, "
                 f">= {test[2]} site transitions)")
     lines = [f"Online training analysis: {data.run_dir}",
-             f"Group test: {desc}, for MLLF and ALF", '']
+             f"Group test: {desc}, for MLLF and ALF"]
+    if data.last_epoch is not None:
+        lines.append(f"Cut off after epoch {data.last_epoch} (counted from 0)")
+    lines.append('')
     ep = data.epochs
     n_epochs = int(ep['epoch'].max()) + 1 if not ep.empty else 0
     ledger = pd.DataFrame(list(data.ledger.values())) if data.ledger else pd.DataFrame()

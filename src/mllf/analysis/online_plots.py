@@ -7,7 +7,6 @@ for it; ``Output.figure`` saves it (``mllf.analysis.style``).
 import numpy as np
 
 from mllf.analysis import style as bs
-from mllf.analysis.common import system_order
 from mllf.analysis.online_data import GROUP_OUTCOMES, PAIR_OUTCOMES
 
 
@@ -107,47 +106,55 @@ def outcomes_by_epoch(runs):
 
 
 def outcomes_by_system(runs, env: dict[str, str]):
-    """Number of training runs per system by outcome: pair runs (left) and
-    group runs (right)."""
+    """Number of training runs per system by outcome: pair runs (top row)
+    and group runs (bottom row), one panel per environment
+    (``environment_panels``) with its own x range."""
     if runs is None or runs.empty:
         return None
     train = runs[~runs['role'].isin(['validation', 'scouting'])]
-    panels = [(lab, train[train['test'] == t], order)
-              for lab, t, order in (('Pair runs', 'pair', PAIR_OUTCOMES),
-                                    ('Group runs', 'group', GROUP_OUTCOMES))
-              if (train['test'] == t).any()]
-    if not panels:
+    kinds = [(lab, train[train['test'] == t], order)
+             for lab, t, order in (('Pair runs', 'pair', PAIR_OUTCOMES),
+                                   ('Group runs', 'group', GROUP_OUTCOMES))
+             if (train['test'] == t).any()]
+    if not kinds:
         return None
-    systems = system_order(train['system'], env)
+    from mllf.analysis.common import (
+        env_axes_in,
+        env_panel_labels,
+        env_panel_width,
+        environment_panels,
+    )
+    panels = environment_panels(train['system'], env)
+    rows = max(len(ss) for _, ss in panels)
     plt = _plt()
-    fig = plt.figure(figsize=(bs.WIDTHS['double'], _ROW_IN * len(systems) + 2.6))
-    # a row for the legends above the panels, so each stays within its column
-    gs = fig.add_gridspec(2, len(panels), height_ratios=[1.5, _ROW_IN * len(systems)])
-    axes = np.array([[fig.add_subplot(gs[1, 0])]])
-    for k in range(1, len(panels)):
-        axes = np.append(axes, [[fig.add_subplot(gs[1, k], sharey=axes[0, 0])]], axis=1)
-    y = np.arange(len(systems))
-    for k, (ax, (lab, sub, order)) in enumerate(zip(axes[0], panels)):
-        t = (sub.groupby(['system', 'outcome']).size().unstack(fill_value=0)
-             .reindex(systems, fill_value=0))
+    fig = plt.figure(figsize=(env_panel_width(panels),
+                              len(kinds) * (_ROW_IN * rows + 1.6)))
+    subs = fig.subfigures(len(kinds), 1, squeeze=False)[:, 0]
+    for sub, (lab, part, order) in zip(subs, kinds):
+        t = part.groupby(['system', 'outcome']).size().unstack(fill_value=0)
         styles = _outcome_styles(order)
-        left = np.zeros(len(t))
-        for o in order:
-            if o in t:
-                ax.barh(y, t[o], left=left, height=0.75, label=o, **styles[o])
-                left += t[o].values
-        ax.set_xlabel('Runs')
-        _int_axis(ax, 'x', 0, float(left.max()) if len(left) else 1)
-        lax = fig.add_subplot(gs[0, k])
-        lax.axis('off')
-        lax._bowling_no_snap = lax._bowling_no_zero = True
-        handles, labels = ax.get_legend_handles_labels()
-        lax.legend(handles, labels, loc='lower center', ncol=1, title=lab)
-        if k:
-            ax.tick_params(labelleft=False)
-    axes[0, 0].set_yticks(y)
-    axes[0, 0].set_yticklabels(systems)
-    axes[0, 0].set_ylim(len(systems) - 0.5, -0.5)
+        axes = env_axes_in(sub, panels)
+        for ax, (e, systems) in zip(axes, panels):
+            tt = t.reindex(systems, fill_value=0)
+            y = np.arange(len(systems))
+            left = np.zeros(len(tt))
+            for o in order:
+                if o in tt:
+                    ax.barh(y, tt[o], left=left, height=0.75, label=o, **styles[o])
+                    left += tt[o].values
+            env_panel_labels(ax, e, systems)
+            _int_axis(ax, 'x', 0, float(left.max()) if len(left) and left.max() > 0 else 1)
+        handles, labels = {}, []
+        for ax in axes:
+            for h, lb in zip(*ax.get_legend_handles_labels()):
+                handles.setdefault(lb, h)
+        labels = [o for o in order if o in handles]
+        sub.legend([handles[o] for o in labels], labels, loc='outside upper center',
+                   ncol=min(len(labels), 4), title=lab)
+        if len(axes) > 1:
+            bs.shared_label(sub, axes, 'Runs', axis='x')
+        else:
+            axes[0].set_xlabel('Runs')
     return fig
 
 
@@ -165,45 +172,57 @@ def stage_timeline(stage_rows, stage_state: dict[str, dict], stage_names: list[s
     met the stage's criterion (converged), lighter and hatched where it did
     not (stopped at the stage's epoch limit, or still running). A diamond
     marks a system that converged on its scouting runs, before epoch 0. The
-    right axis gives the groups passed."""
+    right axis gives the groups passed. One panel per environment
+    (``environment_panels``), on one epoch range."""
     if stage_rows is None or stage_rows.empty:
         return None
     # systems that converged on their scouting runs never ran an epoch in a stage
     scouted = {s for s, st in stage_state.items()
                if st.get('done') and s not in set(stage_rows['system'])}
-    systems = system_order(set(stage_rows['system']) | scouted, env)
+    from mllf.analysis.common import env_panel_axes, env_panel_labels, environment_panels
+    panels = environment_panels(set(stage_rows['system']) | scouted, env)
     names = [n for n in stage_names if n in set(stage_rows['stage'])] or \
         sorted(set(stage_rows['stage']))
     fills = (bs.styles(len(names), 'fill', ordered=True) if len(names) > 1
              else [{'color': bs.PALETTE['lavender'], 'edgecolor': bs.INK}])
     color = dict(zip(names, fills))
-    plt = _plt()
-    fig, ax = plt.subplots(figsize=(bs.WIDTHS['onehalf'], _ROW_IN * len(systems) + 1.6))
+    fig, axes = env_panel_axes(_plt(), panels, row_in=_ROW_IN)
     last = int(stage_rows['epoch'].max())
-    for y, s in enumerate(systems):
-        rows = stage_rows[stage_rows['system'] == s].sort_values('epoch')
-        for _stage, seg in rows.groupby((rows['stage'] != rows['stage'].shift()).cumsum()):
-            name = seg['stage'].iloc[0]
-            lo, hi = seg['epoch'].min(), seg['epoch'].max()
-            face = color.get(name, fills[0])['color']
-            # the system's stage history records why each stage ended (the
-            # log's stage-change line can be missing)
-            hist = [h for h in (stage_state.get(s) or {}).get('history') or []
-                    if h.get('stage') == name]
-            converged = (any(h.get('reason') == 'criterion' for h in hist)
-                         or (seg['reason'] == 'criterion').any())
-            ax.barh(y, hi - lo + 1, left=lo - 0.5, height=0.7, edgecolor=bs.INK,
-                    color=face if converged else _lighten(face),
-                    hatch=None if converged else '///')
-        if s in scouted:
-            ax.plot(-0.5, y, marker='D', ms=6, mec=bs.INK, mfc=bs.INK, ls='', clip_on=False,
-                    zorder=4)
-    ax.set_yticks(range(len(systems)))
-    ax.set_yticklabels(systems)
-    ax.set_ylim(len(systems) - 0.5, -0.5)
     first = int(min(stage_rows['epoch'].min(), 0))
-    _int_axis(ax, 'x', first, last, pad=0.5)
-    ax.set_xlabel('Epoch')
+    for ax, (e, systems) in zip(axes, panels):
+        for y, s in enumerate(systems):
+            rows = stage_rows[stage_rows['system'] == s].sort_values('epoch')
+            for _stage, seg in rows.groupby((rows['stage'] != rows['stage'].shift()).cumsum()):
+                name = seg['stage'].iloc[0]
+                lo, hi = seg['epoch'].min(), seg['epoch'].max()
+                face = color.get(name, fills[0])['color']
+                # the system's stage history records why each stage ended (the
+                # log's stage-change line can be missing)
+                hist = [h for h in (stage_state.get(s) or {}).get('history') or []
+                        if h.get('stage') == name]
+                converged = (any(h.get('reason') == 'criterion' for h in hist)
+                             or (seg['reason'] == 'criterion').any())
+                ax.barh(y, hi - lo + 1, left=lo - 0.5, height=0.7, edgecolor=bs.INK,
+                        color=face if converged else _lighten(face),
+                        hatch=None if converged else '///')
+            if s in scouted:
+                ax.plot(-0.5, y, marker='D', ms=6, mec=bs.INK, mfc=bs.INK, ls='',
+                        clip_on=False, zorder=4)
+        env_panel_labels(ax, e, systems)
+        _int_axis(ax, 'x', first, last, pad=0.5)    # epochs: one range for every panel
+        if group_totals:
+            right = ax.twinx()
+            right.set_ylim(ax.get_ylim())
+            right.set_yticks(range(len(systems)))
+            right.set_yticklabels(
+                [f"{len((stage_state.get(s) or {}).get('groups_done') or {})}"
+                 f"/{group_totals[s]}" if group_totals.get(s) else '-' for s in systems])
+    if group_totals:
+        right.set_ylabel('Groups passed')
+    if len(axes) > 1:
+        bs.shared_label(fig, axes, 'Epoch', axis='x')
+    else:
+        axes[0].set_xlabel('Epoch')
     from matplotlib.lines import Line2D
     from matplotlib.patches import Patch
     handles = [Patch(label=f'{n}, converged' if len(names) == 1 else n,
@@ -213,15 +232,8 @@ def stage_timeline(stage_rows, stage_state: dict[str, dict], stage_names: list[s
     if scouted:
         handles.append(Line2D([], [], marker='D', ls='', mfc=bs.INK, mec=bs.INK,
                               label='Converged by scouting'))
-    _legend_above(ax, handles=handles, ncol=min(len(handles), 3))
-    if group_totals:
-        right = ax.twinx()
-        right.set_ylim(ax.get_ylim())
-        right.set_yticks(range(len(systems)))
-        right.set_yticklabels(
-            [f"{len((stage_state.get(s) or {}).get('groups_done') or {})}/{group_totals[s]}"
-             if group_totals.get(s) else '-' for s in systems])
-        right.set_ylabel('Groups passed')
+    fig.legend(handles=handles, loc='outside upper center', ncol=min(len(handles), 3))
+    fig.get_layout_engine().set(h_pad=0.08)     # room between legend and headings
     return fig
 
 
@@ -248,41 +260,52 @@ def _convergence_legend(ax, **kw):
     return ax.legend(handles=handles, **kw)
 
 
-def convergence_systems(sys_df, env: dict[str, str]):
-    """Per system, simulated ns to convergence for MLLF and ALF. Solid bars:
-    converged (every group passed); hatched bars: never converged, showing
-    every ns that method ran. ALF bars cover the same systems' ALF datasets."""
+def convergence_systems(sys_df, env: dict[str, str], shared_x: bool = False):
+    """Per system, simulated ns to convergence for MLLF and ALF; side by side,
+    one panel per environment (``environment_panels``) with its own x range,
+    or one range for all with ``shared_x``. Solid bars: converged (every
+    group passed); hatched bars: never converged, showing every ns that
+    method ran. ALF bars cover the same systems' ALF datasets."""
     if sys_df is None or sys_df.empty:
         return None
-    df = sys_df.set_index('system').loc[system_order(sys_df['system'], env)]
-    has_alf = df['alf_ns'].notna().any()
-    plt = _plt()
-    fig, ax = plt.subplots(figsize=(bs.WIDTHS['onehalf'], 0.34 * len(df) + 1.6))
-    y = np.arange(len(df))
+    from mllf.analysis.common import (
+        env_panel_axes,
+        env_panel_labels,
+        environment_panels,
+        finish_env_panels,
+    )
+    panels = environment_panels(sys_df['system'], env)
+    by_sys = sys_df.set_index('system')
+    has_alf = by_sys['alf_ns'].notna().any()
+    fig, axes = env_panel_axes(_plt(), panels)
     P = bs.PALETTE
     h = 0.38 if has_alf else 0.7
-    _ns_bars(ax, y, df['mllf_ns'], df['mllf_converged'], P['plum'], P['lavender'], h,
-             -h / 2 if has_alf else 0)
-    if has_alf:
-        _ns_bars(ax, y, df['alf_ns'], df['alf_converged'], P['orange'], P['apricot'], h, h / 2)
-    ax.set_yticks(y)
-    ax.set_yticklabels(df.index)
-    ax.set_ylim(len(df) - 0.5, -0.5)
-    ax.set_xlabel('Simulated time (ns)')
-    bs.value_grid(ax, axis='x')
-    _convergence_legend(ax, loc='lower center', ncol=2, bbox_to_anchor=(0.5, 1.02))
-    _value_labels(ax, y - h / 2 if has_alf else y, df['mllf_ns'])
-    if has_alf:
-        _value_labels(ax, y + h / 2, df['alf_ns'])
+    for ax, (e, systems) in zip(axes, panels):
+        df = by_sys.loc[systems]
+        y = np.arange(len(df))
+        _ns_bars(ax, y, df['mllf_ns'], df['mllf_converged'], P['plum'], P['lavender'], h,
+                 -h / 2 if has_alf else 0)
+        if has_alf:
+            _ns_bars(ax, y, df['alf_ns'], df['alf_converged'], P['orange'], P['apricot'], h,
+                     h / 2)
+        _value_labels(ax, y - h / 2 if has_alf else y, df['mllf_ns'])
+        if has_alf:
+            _value_labels(ax, y + h / 2, df['alf_ns'])
+        env_panel_labels(ax, e, systems)
+        bs.value_grid(ax, axis='x')
+    finish_env_panels(fig, axes, shared_x, 'Simulated time (ns)')
+    _convergence_legend(fig, loc='outside upper center', ncol=2)
     return fig
 
 
 def _value_labels(ax, y, values) -> None:
-    """The value at the end of each bar (ns, one decimal), with 15% headroom
-    on the axis for the labels."""
+    """The value at the end of each bar (ns, one decimal), with 25% headroom
+    past the longest bar drawn for the labels."""
     vmax = np.nanmax(np.asarray(values, float)) if len(values) else np.nan
+    drawn = ax.dataLim.x1 if ax.dataLim.width > 0 else np.nan
+    vmax = np.nanmax([vmax, drawn])                # e.g. ALF bars drawn before
     if vmax == vmax and vmax > 0:
-        ax.update_datalim([[1.15 * vmax, y[0]]])
+        ax.update_datalim([[1.25 * vmax, y[0]]])
         ax.autoscale_view()
     for yy, v in zip(y, values):
         if v == v and v is not None:
@@ -297,7 +320,8 @@ def convergence_group_pages(grp_df, env: dict[str, str]) -> list[list[str]]:
     """The systems of each page of ``convergence_groups`` (PANELS_PER_PAGE each)."""
     if grp_df is None or grp_df.empty:
         return []
-    systems = system_order(grp_df['system'], env)
+    from mllf.analysis.common import group_count_order
+    systems = group_count_order(grp_df, env)
     return [systems[k:k + PANELS_PER_PAGE] for k in range(0, len(systems), PANELS_PER_PAGE)]
 
 
@@ -309,23 +333,19 @@ def convergence_groups(grp_df, sys_df, env: dict[str, str], systems: list[str] |
     used). Each panel has its own x-axis, as the comparison is within a system."""
     if grp_df is None or grp_df.empty:
         return None
-    systems = systems or system_order(grp_df['system'], env)
+    from mllf.analysis.common import group_count_order
+    systems = systems or group_count_order(grp_df, env)
     if not systems:
         return None
-    nrows = int(np.ceil(len(systems) / ncols))
+    from mllf.analysis.common import group_panel_axes, panel_title
     counts = grp_df.groupby('system').size()
-    heights = [max(counts[s] for s in systems[r * ncols:(r + 1) * ncols]) for r in range(nrows)]
-    plt = _plt()
-    fig, axes = plt.subplots(nrows, ncols, squeeze=False,
-                             figsize=(bs.WIDTHS['double'],
-                                      sum(0.3 * h + 0.9 for h in heights) + 0.6),
-                             gridspec_kw={'height_ratios': heights})
+    fig, axes = group_panel_axes(_plt(), [int(counts[s]) for s in systems], ncols,
+                                 extra_in=0.6)
     P = bs.PALETTE
     conv = ({} if sys_df is None or sys_df.empty
             else sys_df.set_index('system')['mllf_converged'])
-    for k, (ax, s) in enumerate(zip(axes.flat, systems)):
+    for ax, s in zip(axes, systems):
         g = grp_df[grp_df['system'] == s].sort_values('group')
-        slots = heights[k // ncols]          # same bar thickness across a row
         y = np.arange(len(g))
         has_alf = g['alf_ns'].notna().any()
         h = 0.38 if has_alf else 0.7
@@ -335,14 +355,11 @@ def convergence_groups(grp_df, sys_df, env: dict[str, str], systems: list[str] |
             _ns_bars(ax, y, g['alf_ns'], g['alf_passed'], P['orange'], P['apricot'], h, h / 2)
         ax.set_yticks(y)
         ax.set_yticklabels([f"G{int(r)}" for r in g['group']])
-        ax.set_ylim(slots - 0.5, -0.5)
         n_pass = int(g['mllf_passed'].sum())
-        ax.set_title(f"{s} ({n_pass}/{len(g)}" + (', converged)' if conv.get(s) else ')'),
-                     fontsize=bs.mpl.rcParams['font.size'])
-    for ax in list(axes.flat)[len(systems):]:
-        ax.set_visible(False)
-    bs.shared_label(fig, [a for a in axes.flat if a.get_visible()], 'Simulated time (ns)',
-                    axis='x')
+        ax.set_title(panel_title(s, f"{n_pass}/{len(g)} groups passed"
+                                 + ('; converged' if conv.get(s) else '')),
+                     fontsize=bs.mpl.rcParams['font.size'] - 1)
+    bs.shared_label(fig, axes, 'Simulated time (ns)', axis='x')
     _convergence_legend(fig, loc='outside upper center', ncol=4)
     fig.get_layout_engine().set(h_pad=0.08)     # room between legend and titles
     return fig

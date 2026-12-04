@@ -12,6 +12,7 @@ DESCRIPTION = 'Figures and a report for a pretrained model or an online-training
 EPILOG = ('Examples:\n'
           '  mllf analyze online online_1.yaml --pretraining-root ../pretraining\n'
           '  mllf analyze online online_1.yaml --only success_over_epochs stage_timeline\n'
+          '  mllf analyze replicates ckpt_r1 ckpt_r2 ckpt_r3 --out analysis_replicates\n'
           '  mllf analyze pretrain models/pretraining_Nov02b\n'
           '  mllf analyze structures training/systems/luis_mcl1_solvent --embeddings\n'
           'Each writes figures/ (PNG, or PDF with --format pdf), tables/ (CSV) and '
@@ -51,6 +52,32 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                    metavar=('RATIO', 'TRANSITIONS'),
                    help='the balance test of --group-test balance: each substituent >= RATIO '
                         '/ n of its site and >= TRANSITIONS site transitions (default 0.5 10)')
+    p.add_argument('--last-epoch', type=int, default=None, metavar='N',
+                   help='analyze only through epoch N (counted from 0, as in '
+                        'epoch_summary.log); a system or group that converged later counts as '
+                        'not converged')
+    p.add_argument('--shared-x', action='store_true',
+                   help='one x range for the vacuum, solvent and protein panels of '
+                        'convergence_systems (default: each its own)')
+    _common(p)
+
+    p = sub.add_parser('replicates', help='replicate online runs, averaged',
+                       description="The online figures averaged over replicate runs of one "
+                                   "config, from each replicate's 'mllf analyze online' tables: "
+                                   'mean and standard deviation over the replicates; where only '
+                                   'some converged, the mean of those, marked * per converged '
+                                   'replicate.')
+    p.add_argument('runs', nargs='+', metavar='DIR',
+                   help="each replicate's analysis directory (or run directory holding "
+                        'analysis/)')
+    p.add_argument('--out', required=True, metavar='DIR', help='output directory')
+    p.add_argument('--labels', nargs='+', default=None, metavar='LABEL',
+                   help='a name per replicate, in order (default r1, r2, ...)')
+    p.add_argument('--no-validation', action='store_true',
+                   help='leave held-out pairs out of success_over_epochs')
+    p.add_argument('--shared-x', action='store_true',
+                   help='one x range for the vacuum, solvent and protein panels of '
+                        'convergence_systems (default: each its own)')
     _common(p)
 
     p = sub.add_parser('pretrain', help='a pretrained model',
@@ -142,6 +169,18 @@ def run(args: argparse.Namespace) -> int:
         require_plotting()
     except ImportError as e:
         raise UsageError(str(e))
+    if args.target == 'replicates':
+        from mllf.analysis.replicates import FIGURES, analyze_replicates
+        _check_only(args.only, FIGURES, UsageError)
+        out = Path(args.out)
+        try:
+            with log_to_file(out / 'analysis.log'):
+                analyze_replicates(args.runs, out, labels=args.labels, only=args.only,
+                                   validation=not args.no_validation, fmt=args.fmt,
+                                   grayscale=args.grayscale, shared_x=args.shared_x)
+        except (FileNotFoundError, ValueError) as e:
+            raise UsageError(str(e))
+        return 0
     if args.target == 'online':
         import yaml
         with open(args.config) as f:
@@ -160,7 +199,8 @@ def run(args: argparse.Namespace) -> int:
                            validation=not args.no_validation, workers=args.workers,
                            rescan=args.rescan, free_energy=args.free_energy, fmt=args.fmt,
                            grayscale=args.grayscale, group_test=args.group_test,
-                           balance_test=(args.balance_test[0], int(args.balance_test[1])))
+                           balance_test=(args.balance_test[0], int(args.balance_test[1])),
+                           last_epoch=args.last_epoch, shared_x=args.shared_x)
         return 0
     from mllf.analysis.pretrain import FIGURES, analyze_pretrain
     _check_only(args.only, FIGURES, UsageError)
