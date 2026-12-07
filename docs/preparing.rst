@@ -24,7 +24,8 @@ free-energy difference in the protein leg minus that in the solvent leg.
 What You Need
 -------------
 
-* For every ligand, in one directory:
+* The ligands, either as SMILES with one posed reference ligand (`Starting from
+  SMILES`_), or prepared already, with every ligand in one directory:
 
   * ``NAME.mol2``: the ligand with hydrogens, aligned with the others in one coordinate
     frame (common atoms within about 1 Å), with unique atom names.
@@ -109,6 +110,72 @@ Steps
    gives a set of relative binding free energies, and each group's biases are exported
    for :doc:`production`. A rerun of ``mllf prep`` keeps an existing configuration
    unless you give ``--overwrite``.
+
+Starting from SMILES
+--------------------
+
+``mllf prep`` also takes a table of names and SMILES in place of the ligand directory.
+It poses every ligand on a reference ligand, writes its mol2 file, runs the ``cgenff``
+program for its stream file, and then prepares the legs as above:
+
+.. code-block:: bash
+
+   module load cgenff                      # or put cgenff on PATH, or give --cgenff
+   mllf prep series.csv --pose lead.sdf --name kinase --protein protein.pdb --out systems
+
+The table is a CSV or TSV file with a header row (the SMILES column is the one whose
+name contains ``smiles``; the name column is the first other one), or a ``.smi`` file
+with one ``SMILES name`` pair per line:
+
+.. code-block:: text
+
+   ID,SMILES
+   lig01,c1ccccc1[C@@H](O)CNc2ncnc(-c3ccccc3)c2
+   lig02,c1ccccc1[C@@H](O)CNc2ncnc(-c3ccc(C)cc3)c2
+
+The names become file names, and the order numbers the substituents. Give each SMILES the
+protonation state, tautomer and stereochemistry you want to simulate: they are used as
+written, and an unassigned stereocenter is reported because RDKit then picks one isomer.
+
+``--pose`` is the reference ligand with 3D coordinates and bond orders (``.sdf``,
+``.mol`` or ``.mol2``). It sets the coordinate frame, so for a protein leg it must be a
+ligand placed in the protein's binding site, for example from a crystal structure or a
+docked pose. Without ``--protein`` it may be left out, and the first ligand is then
+embedded on its own as the reference.
+
+Each ligand is posed in four steps, following an approach by C. L. Brooks III:
+
+1. RDKit finds the maximum common substructure of the ligands and the reference, with
+   whole rings only.
+2. The ligand is embedded in 3D with its common-substructure atoms on the reference's
+   coordinates and aligned on them. When the common substructure is symmetric (a bare
+   benzene ring, for example), the ligand's substituents are placed where the series'
+   substituents already are, so the series shares its sites.
+3. The rest of the ligand is minimized with MMFF94 while the common substructure is held
+   in place. With ``--protein``, ``--conformers`` conformers (default 10) are embedded
+   and the one with the fewest heavy atoms within 2.5 Å of the protein is kept; the
+   substituents are placed clear of the protein, not docked.
+4. Atoms are named by element and number (``C1``, ``N2``, ``H14``), and ``cgenff`` writes
+   the stream file.
+
+The ligands go to ``systems/kinase_ligands/``: their mol2 and stream files,
+``mol_list.txt``, and ``poses.txt``, which lists each ligand's core RMSD to the reference,
+its protein contacts and its highest CGenFF penalty. Penalties above 50 are reported,
+since CGenFF marks those parameters as needing validation. Files already in that
+directory are kept on a rerun, so a pose or stream file fixed by hand is used as it is.
+Without ``cgenff``, the mol2 files are written and the run stops; make the stream files
+another way (for example with the CGenFF web server), save them as ``NAME.str`` beside
+the mol2 files, and run the same command again.
+
+A stream file works only with the CGenFF parameter file of the version it was written
+for (the ``cgenff`` program of 2026 writes for CGenFF 5.0, and ships that version's
+``par_all36_cgenff.prm`` beside it). ``mllf prep`` reports when the stream files'
+version differs from ``par_all36_cgenff.prm`` in ``CHARMM_TOPPAR``; simulations of such
+a mix stop on missing parameters.
+
+From the SMILES of two series prepared earlier (11 and 43 ligands, including charged
+ones), ``cgenff`` gave every ligand the same atom types and charges as its original
+stream file, and the 43-ligand series kept the same core, site and substituents.
 
 Try It on the Minimal Example
 -----------------------------

@@ -51,6 +51,10 @@ TOPOLOGY_FILES = ('top_all36_prot.rtf', 'toppar_water_ions.str')
 MAX_CONTACT_A = 6.0
 # Closer than this (Angstrom), ligand and protein heavy atoms clash.
 MIN_CONTACT_A = 2.0
+# This many ligand heavy atoms clashing with the protein is an overlap, not a contact:
+# a posed ligand has at most a metal-coordinating atom or two that close, while a pose
+# from another frame can sit inside the protein and still be under MAX_CONTACT_A.
+MAX_CLASHING_ATOMS = 3
 
 
 def _data(name: str) -> str:
@@ -185,6 +189,14 @@ def write_leg(build_dir, leg_dir, name: str, nsubs, ligand_charge: float, *,
                 f'the ligand is {contact:.1f} A from the nearest protein heavy atom; the mol2 '
                 f'files and {protein_pdb} must share one coordinate frame (the ligands posed '
                 'in the binding site)')
+        clashing = int(sum(
+            np.linalg.norm(p_heavy - x, axis=1).min() < MIN_CONTACT_A for x in lig_heavy))
+        if clashing >= MAX_CLASHING_ATOMS:
+            raise ValueError(
+                f'{clashing} ligand heavy atoms are within {MIN_CONTACT_A:g} A of the protein '
+                f'(closest {contact:.2f} A): the ligand overlaps {protein_pdb}. The mol2 files '
+                '(or --pose) and the protein must share one coordinate frame, with the '
+                'ligands posed in the binding site')
         if contact < MIN_CONTACT_A:
             log.warning(f'ligand and protein heavy atoms are {contact:.2f} A apart; check the '
                         'pose for clashes')

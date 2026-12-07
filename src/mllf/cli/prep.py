@@ -18,8 +18,11 @@ ready to use as a workflow's input_dir. The substituents are split into groups
 that cover every ligand (OUT/NAME_build/groups.txt), and a starter workflow
 config with both legs and those groups is written to OUT/NAME_workflow.yaml.
 
-LIGAND_DIR holds NAME.mol2 and the CGenFF stream file NAME.str (or NAME.rtf
-and NAME.prm) of every ligand, all aligned in one frame."""
+LIGANDS is a directory holding NAME.mol2 and the CGenFF stream file NAME.str
+(or NAME.rtf and NAME.prm) of every ligand, all aligned in one frame, or a
+table of names and SMILES (.csv, .tsv or .smi). From a table, the ligands are
+posed on a reference ligand (--pose) by their common substructure and written
+with their cgenff stream files to OUT/NAME_ligands, then prepared as above."""
 
 EPILOG = """\
 The common-core search is written to OUT/NAME_build/MCS_for_MSLD.txt and reused
@@ -28,13 +31,15 @@ on later runs, so you can check it (--mcs-only), edit it, and run again.
 Examples:
   mllf prep ligands --name benz --out systems
   mllf prep ligands --name kinase --protein protein.pdb --out systems
+  mllf prep series.csv --pose lead.sdf --name kinase --protein protein.pdb --out systems
 """
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     """Add the ``mllf prep`` arguments to ``parser``."""
-    parser.add_argument('ligand_dir', type=Path, metavar='LIGAND_DIR',
-                        help='directory of NAME.mol2 and NAME.str per ligand')
+    parser.add_argument('ligand_dir', type=Path, metavar='LIGANDS',
+                        help='directory of NAME.mol2 and NAME.str per ligand, or a table of '
+                             'names and SMILES (.csv, .tsv, .smi)')
     parser.add_argument('--name', required=True,
                         help='system name; the legs are NAME_solv and NAME_prot')
     parser.add_argument('--out', type=Path, default=Path('.'),
@@ -42,6 +47,15 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument('--mol-list', type=Path, default=None, metavar='FILE',
                         help='ligand names in order, one per line (default: '
                              'LIGAND_DIR/mol_list.txt, else every .mol2 in natural order)')
+    g = parser.add_argument_group('from SMILES')
+    g.add_argument('--pose', type=Path, default=None, metavar='FILE',
+                   help='posed reference ligand (.sdf, .mol or .mol2) that sets the frame; '
+                        'for a protein leg, the ligand in the binding site')
+    g.add_argument('--conformers', type=int, default=None, metavar='N',
+                   help='conformers embedded per ligand; the one with fewest protein contacts '
+                        'is kept (default: 10 with --protein, else 1)')
+    g.add_argument('--cgenff', default=None, metavar='PATH',
+                   help='the cgenff program (default: cgenff on PATH)')
     g = parser.add_argument_group('common core')
     g.add_argument('--mcs', type=Path, default=None, metavar='FILE',
                    help='use this MCS_for_MSLD.txt instead of searching')
@@ -73,7 +87,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                    help='added salt (mol/L); counter ions are always added (default: 0)')
     g.add_argument('--cation', choices=('SOD', 'POT'), default='SOD',
                    help='cation of the counter ions and salt (default: SOD)')
-    g.add_argument('--seed', type=int, default=0, help='seed of the ion placement (default: 0)')
+    g.add_argument('--seed', type=int, default=0,
+                   help='seed of the ion placement and of embedding from SMILES (default: 0)')
     parser.add_argument('--temperature', type=float, default=298.15, metavar='K',
                         help='simulation temperature (default: 298.15 K)')
     parser.add_argument('--overwrite', action='store_true',
@@ -98,10 +113,27 @@ def run(args: argparse.Namespace) -> None:
     from mllf.prep.mcs import find_partition, ligand_substituents, read_mcs, write_mcs
     from mllf.prep.system import write_leg
 
-    if not args.ligand_dir.is_dir():
-        raise UsageError(f'{args.ligand_dir} is not a directory')
     if args.protein is not None and not args.protein.is_file():
         raise FileNotFoundError(args.protein)
+    if args.ligand_dir.is_file():
+        # a SMILES table: pose the ligands and make their stream files first
+        from mllf.prep.smiles import ligands_from_smiles
+        if args.pose is not None and not args.pose.is_file():
+            raise FileNotFoundError(args.pose)
+        if args.protein is not None and args.pose is None:
+            raise UsageError('a protein leg from SMILES needs --pose, the reference ligand '
+                             'in the binding site')
+        lig_dir = args.out / f'{args.name}_ligands'
+        ready = ligands_from_smiles(args.ligand_dir, lig_dir, args.pose, args.protein,
+                                    args.cgenff, args.conformers, args.seed, args.toppar)
+        if not ready:
+            return
+        args.ligand_dir = lig_dir
+    elif not args.ligand_dir.is_dir():
+        raise UsageError(f'{args.ligand_dir} is neither a directory nor a SMILES table')
+    elif args.pose is not None:
+        raise UsageError('--pose applies to a SMILES table; the mol2 files in a ligand '
+                         'directory are already posed')
     names = ligand_names(args.ligand_dir, args.mol_list)
     if len(names) < 2:
         raise UsageError(f'{args.ligand_dir}: need at least two ligands, found {len(names)}')

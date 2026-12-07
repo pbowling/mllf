@@ -23,8 +23,9 @@ These commands take a system from aligned ligands to production free energies
    * - Command
      - What it does
    * - ``prep``
-     - Prepares aligned ligands for MSLD: the common core, renormalized charges, and the
-       solvated solvent leg and (with ``--protein``) protein leg.
+     - Prepares aligned ligands, or ligands given as SMILES, for MSLD: the common core,
+       renormalized charges, and the solvated solvent leg and (with ``--protein``)
+       protein leg.
    * - ``train``
      - Proposes and corrects biases for the systems of a config (rerun to resume).
    * - ``export``

@@ -26,6 +26,7 @@ For preparing ligands and legs with ``mllf prep``, see :doc:`preparing`.
    :toctree: api
 
    mllf.prep.ligands
+   mllf.prep.smiles
    mllf.prep.mcs
    mllf.prep.crn
    mllf.prep.hybrid

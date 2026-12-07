@@ -448,3 +448,125 @@ def test_prep_command_writes_build_and_solvent_leg(tmp_path):
         if p.name == 'core.rtf' or '_sub1_' in p.name:
             total += sum(q for _, q in _rtf_atoms(p).values())
     assert total == pytest.approx(0.0, abs=1e-9 + 1 / MICRO)
+
+
+# Ligands from SMILES
+
+BENZ_SMILES = {   # 14benz: the reference (11), a site-2 phenol (12) and a site-1 biphenyl (26)
+    '11': 'c1ccccc1', '12': 'Oc1ccccc1', '26': 'c1ccc(-c2ccccc2)cc1'}
+
+
+def _table(tmp_path, rows, name='series.csv'):
+    path = tmp_path / name
+    path.write_text('ID,SMILES\n' + ''.join(f'{n},{s}\n' for n, s in rows))
+    return path
+
+
+def test_smiles_tables_read_names_and_smiles(tmp_path):
+    from mllf.prep.smiles import read_smiles_table
+    csv_path = _table(tmp_path, [('lig 1', 'CCO'), ('lig2', 'CCN')])
+    assert read_smiles_table(csv_path) == [('lig_1', 'CCO'), ('lig2', 'CCN')]
+    smi = tmp_path / 'series.smi'
+    smi.write_text('# a comment\nCCO ethanol\nCCN ethylamine\n')
+    assert read_smiles_table(smi) == [('ethanol', 'CCO'), ('ethylamine', 'CCN')]
+    with pytest.raises(ValueError, match='two ligands'):
+        read_smiles_table(_table(tmp_path, [('a', 'C'), ('a', 'CC')], 'dup.csv'))
+
+
+def test_ligands_are_posed_on_the_reference_core():
+    from rdkit import Chem
+
+    from mllf.prep.smiles import pose_ligands, read_pose
+    ref = read_pose(LIGANDS / '11.mol2')
+    results = pose_ligands(list(BENZ_SMILES.items()), ref)
+    assert [r.name for r in results] == list(BENZ_SMILES)
+    for r in results:
+        assert r.core_rmsd_a < 0.01                         # core held on the reference
+        names = [a.GetProp('_Name') for a in r.mol.GetAtoms()]
+        assert len(set(names)) == len(names) == r.mol.GetNumAtoms()
+        assert all(len(n) <= 4 for n in names)
+        assert Chem.MolToSmiles(Chem.RemoveHs(r.mol)) == Chem.CanonSmiles(BENZ_SMILES[r.name])
+
+
+def test_mol2_keeps_names_bonds_and_aromatic_types(tmp_path):
+    from rdkit import Chem
+
+    from mllf.prep.smiles import pose_ligands, read_pose, write_mol2
+    res = pose_ligands([('12', BENZ_SMILES['12']), ('11', 'c1ccccc1')],
+                       read_pose(LIGANDS / '11.mol2'))[0]
+    write_mol2(res.mol, tmp_path / '12.mol2', '12')
+    back = Chem.MolFromMol2File(str(tmp_path / '12.mol2'), removeHs=False)
+    assert back is not None and back.GetNumAtoms() == res.mol.GetNumAtoms()
+    assert Chem.MolToSmiles(Chem.RemoveHs(back)) == Chem.CanonSmiles('Oc1ccccc1')
+    text = (tmp_path / '12.mol2').read_text()
+    assert ' C.ar ' in text and ' O.3 ' in text
+
+
+def test_without_cgenff_the_mol2_files_wait_for_stream_files(tmp_path, monkeypatch):
+    import shutil
+
+    from mllf.prep.smiles import ligands_from_smiles
+    monkeypatch.setattr(shutil, 'which', lambda name: None)
+    table = _table(tmp_path, list(BENZ_SMILES.items()))
+    out = tmp_path / 'ligands'
+    assert not ligands_from_smiles(table, out, LIGANDS / '11.mol2')
+    assert sorted(p.name for p in out.glob('*.mol2')) == ['11.mol2', '12.mol2', '26.mol2']
+    assert (out / 'mol_list.txt').read_text().split() == list(BENZ_SMILES)
+    assert 'core RMSD' in (out / 'poses.txt').read_text()
+
+
+def test_cgenff_versions_are_read_from_stream_and_parameter_files():
+    from mllf.prep.smiles import cgenff_version
+    assert cgenff_version((LIGANDS / '11.str').read_text()) == '5.0'
+    assert cgenff_version('* For use with CGenFF topology and parameter files version 5.0') \
+        == '5.0'
+    assert cgenff_version('*  CGenFF: Parameters for the Charmm General Force Field v. 4.6  *') \
+        == '4.6'
+
+
+def test_substituents_share_a_position_on_a_symmetric_core():
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    from mllf.prep.smiles import pose_ligands
+    ref = Chem.AddHs(Chem.MolFromSmiles('c1ccccc1'))
+    AllChem.EmbedMolecule(ref, randomSeed=1)
+    table = [('phenol', 'Oc1ccccc1'), ('toluene', 'Cc1ccccc1'), ('chloro', 'Clc1ccccc1')]
+    ipso = []
+    for res in pose_ligands(table, ref):
+        sub = next(a for a in res.mol.GetAtoms() if a.GetSymbol() in ('O', 'Cl')
+                   or (a.GetSymbol() == 'C' and not a.GetIsAromatic()))
+        ring = next(n for n in sub.GetNeighbors() if n.GetIsAromatic())
+        ipso.append(res.mol.GetConformer().GetAtomPosition(ring.GetIdx()))
+    for p in ipso[1:]:
+        assert (p - ipso[0]).Length() < 0.1        # the same ring carbon of the reference
+
+
+def test_protein_overlapping_the_ligand_is_refused(tmp_path):
+    lig = np.array([r['xyz'] for r in parse_pdb_records(PY_PREP_BUILD / 'core.pdb')])
+    # a strand running through the ligand: protein heavy atoms on its core atoms
+    records = [(name, 'GLY', 1, 'PROA', xyz) for name, xyz in zip(['N', 'CA', 'C'], lig[::2])]
+    write_pdb(tmp_path / 'p.pdb', records)
+    (tmp_path / 'top_all36_prot.rtf').write_text(TOPOLOGY)
+    with pytest.raises(ValueError, match='overlaps'):
+        write_leg(PY_PREP_BUILD, tmp_path / 'x_prot', 'benz', [6, 5], 0.0,
+                  protein_pdb=tmp_path / 'p.pdb', toppar=tmp_path)
+
+
+def test_stream_files_for_another_cgenff_version_are_reported(tmp_path, capsys):
+    import shutil
+
+    from mllf.prep.smiles import ligands_from_smiles
+    out = tmp_path / 'ligands'
+    out.mkdir()
+    for n in ('11', '12'):                       # posed and parameterized already: kept
+        shutil.copy(LIGANDS / f'{n}.mol2', out)
+        shutil.copy(LIGANDS / f'{n}.str', out)   # written for CGenFF 5.0
+    toppar = tmp_path / 'toppar'
+    toppar.mkdir()
+    (toppar / 'par_all36_cgenff.prm').write_text(
+        '*  CGenFF: Parameters for the Charmm General Force Field v. 4.6  *\n')
+    assert ligands_from_smiles(_table(tmp_path, [('11', 'c1ccccc1'), ('12', 'Oc1ccccc1')]),
+                               out, toppar=toppar)
+    shown = capsys.readouterr().out          # mllf's messages go to stdout (conftest)
+    assert "CGenFF ['5.0']" in shown and 'is CGenFF 4.6' in shown
