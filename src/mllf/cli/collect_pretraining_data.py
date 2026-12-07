@@ -1009,10 +1009,13 @@ def collect_run_data(
     # Auto-detect from mapping.json for generated-combo runs: alf_info.py in the
     # combo prep stores the FULL system nsubs, but mapping.json records the actual
     # active subs for this specific combo.
+    # The run's own mapping.json first (mllf production replicas carry one, with
+    # their own copy of the combo prep), then the combo directory's.
     if nsubs_per_site_override is None:
-        mapping_path = run_dir.parent / 'mapping.json'
-        if mapping_path.exists():
-            nsubs_per_site_override = _parse_nsubs_from_mapping(mapping_path)
+        for mapping_path in (run_dir / 'mapping.json', run_dir.parent / 'mapping.json'):
+            if mapping_path.exists():
+                nsubs_per_site_override = _parse_nsubs_from_mapping(mapping_path)
+                break
 
     if nsubs_per_site_override is not None:
         nsubs_per_site = nsubs_per_site_override
