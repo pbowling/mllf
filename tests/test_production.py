@@ -360,3 +360,18 @@ def test_analysis_command_puts_a_source_tree_on_the_path(monkeypatch, tmp_path):
     # installed: the interpreter finds this copy without PYTHONPATH
     monkeypatch.setattr(site, 'getsitepackages', lambda: [str(src)])
     assert prod.analysis_command(tmp_path / 'out') == lines[1:]
+
+
+def test_population_panels_each_reach_their_own_tallest_bar():
+    pytest.importorskip('matplotlib')
+    from mllf.analysis import style as bs
+    from mllf.analysis.production import population_figure
+    # site 1 is at an end state in 10% of frames, site 2 in every frame
+    L = np.zeros((10000, 4))
+    L[:1000, 0] = 1.0
+    L[:, 2] = 1.0
+    fig = population_figure([{'name': 'replica_01', 'L': L}], [2, 2], None, 0.99)
+    bs.finalize(fig)
+    site1, site2 = fig.axes[:2]
+    assert site2.get_ylim()[1] >= 10.0                  # 10 thousand frames, not clipped
+    assert site1.get_ylim()[1] < 10.0                   # site 1 keeps its own scale

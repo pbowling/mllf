@@ -344,7 +344,8 @@ def population_figure(reps, nsubs, names, cutoff):
     each replica's frames stacked; one panel per site. The dashed line is the
     height every bar would have with the site's end-state frames split
     evenly, so a short bar is an undersampled substituent and a bar of one
-    color a substituent only one replica reached."""
+    color a substituent only one replica reached. Each site has its own y
+    scale."""
     import matplotlib.pyplot as plt
 
     from mllf.analysis import style as bs
@@ -354,7 +355,10 @@ def population_figure(reps, nsubs, names, cutoff):
                         for i in range(n)] for r in reps], dtype=object)
     widths = [max(1.6, 0.35 * k + 0.8) for k in nsubs]
     fig_w = min(bs.WIDTHS['double'], sum(widths) + 1.6)
-    fig, axes = plt.subplots(1, n, squeeze=False, sharey=True, figsize=(fig_w, 2.6),
+    # each site on its own y scale: the sites' end-state frames can differ by an order of
+    # magnitude, and the style snaps each axes to its own data, so a shared axis would
+    # clip the taller site
+    fig, axes = plt.subplots(1, n, squeeze=False, figsize=(fig_w, 2.6),
                              gridspec_kw={'width_ratios': widths})
     fills = _replica_fills(len(reps))
     for i in range(n):
