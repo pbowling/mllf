@@ -44,6 +44,10 @@ LIGAND_FILES = ('core.pdb', 'core.rtf', 'full_ligand.prm', 'lpsites.inp')
 # Ion residues of toppar_water_ions.str, by charge.
 CATIONS = {'SOD': 1, 'POT': 1}
 ANION = 'CLA'
+# Water and ion residues of toppar_water_ions.str, which are generated as rigid residues
+# rather than as chains (see _segment_kind).
+WATER_RESNAMES = ('TIP3', 'TP3M')
+ION_RESNAMES = ('LIT', 'SOD', 'MG', 'POT', 'CAL', 'RUB', 'CES', 'BAR', 'ZN2', 'CD2', 'CLA')
 # CHARMM36 protein topology and the water/ion stream, read for residue charges.
 TOPOLOGY_FILES = ('top_all36_prot.rtf', 'toppar_water_ions.str')
 # Farther than this (Angstrom) from every protein heavy atom, a ligand is not in
@@ -51,10 +55,13 @@ TOPOLOGY_FILES = ('top_all36_prot.rtf', 'toppar_water_ions.str')
 MAX_CONTACT_A = 6.0
 # Closer than this (Angstrom), ligand and protein heavy atoms clash.
 MIN_CONTACT_A = 2.0
-# This many ligand heavy atoms clashing with the protein is an overlap, not a contact:
-# a posed ligand has at most a metal-coordinating atom or two that close, while a pose
-# from another frame can sit inside the protein and still be under MAX_CONTACT_A.
-MAX_CLASHING_ATOMS = 3
+# A pose from the wrong frame sits inside the protein, so most of the ligand clashes;
+# a pose in the right frame clashes at a few atoms at most, which the minimisation at the
+# start of every simulation relieves. The fraction of the end state's heavy atoms within
+# MIN_CONTACT_A tells the two apart.
+MAX_CLASHING_FRACTION = 0.25
+# Two heavy atoms this close (Angstrom) are superimposed, not merely overlapping.
+SUPERIMPOSED_A = 0.5
 
 
 def _data(name: str) -> str:
@@ -67,6 +74,22 @@ def _template() -> str:
 
 def _ligand_pdbs(build: Path) -> list[Path]:
     return [build / 'core.pdb'] + sorted(build.glob('site*_sub*_frag.pdb'))
+
+
+def _segment_kind(records, first_patch: str) -> str:
+    """What a segment of the protein file is, for ``msld_flat.py``.
+
+    Waters and ions are generated without angles or dihedrals (CHARMM's water is rigid
+    and an ion is one atom) and imaged by residue, so they are told apart from the
+    protein chains here. Crystal waters and ions come from
+    :func:`mllf.prep.titration.write_charmm_protein`.
+    """
+    resnames = {r['resname'].upper() for r in records}
+    if resnames <= set(WATER_RESNAMES):
+        return 'water'
+    if resnames and all(len(r) <= 4 and r in ION_RESNAMES for r in resnames):
+        return 'ions'
+    return 'protein' if first_patch != 'NONE' else 'other'
 
 
 def _write_segment(path: Path, segid: str, resname: str, molecules, names) -> None:
@@ -155,15 +178,22 @@ def write_leg(build_dir, leg_dir, name: str, nsubs, ligand_charge: float, *,
     segdir.mkdir(parents=True, exist_ok=True)
 
     lig_pdbs = _ligand_pdbs(build)
-    lig_xyz, lig_el = [], []
+    lig_xyz, lig_el, per_file = [], [], {}
     for p in lig_pdbs:
         xyz, el = parse_pdb_file(str(p))
+        per_file[p.name] = np.array(xyz, dtype=float)[[e != 'H' for e in el]]
         lig_xyz += xyz
         lig_el += el
     lig_xyz = np.array(lig_xyz, dtype=float)
     lig_heavy = lig_xyz[[e != 'H' for e in lig_el]]
+    # One end state: the core and the first substituent at each site. The hybrid holds
+    # every substituent of a site at once, which no single compound does, so its overlaid
+    # substituents are not what the pose should be judged by.
+    end_state = np.vstack([per_file['core.pdb']]
+                          + [v for name, v in sorted(per_file.items())
+                             if re.match(r'site\d+_sub1_frag\.pdb$', name)])
 
-    segments, contact = {}, None
+    segments, contact, crowded = {}, None, {}
     solute = lig_xyz
     heavy = lig_heavy
     total_charge = ligand_charge
@@ -183,23 +213,48 @@ def write_leg(build_dir, leg_dir, name: str, nsubs, ligand_charge: float, *,
                     'chain into segments with capped termini.')
         p_xyz = np.array([r['xyz'] for r in records])
         p_heavy = np.array([r['xyz'] for r in records if not r['name'].startswith('H')])
-        contact = calculate_min_distance(lig_heavy.tolist(), p_heavy.tolist())
+        contact = calculate_min_distance(end_state.tolist(), p_heavy.tolist())
         if contact > MAX_CONTACT_A:
             raise ValueError(
                 f'the ligand is {contact:.1f} A from the nearest protein heavy atom; the mol2 '
                 f'files and {protein_pdb} must share one coordinate frame (the ligands posed '
                 'in the binding site)')
         clashing = int(sum(
-            np.linalg.norm(p_heavy - x, axis=1).min() < MIN_CONTACT_A for x in lig_heavy))
-        if clashing >= MAX_CLASHING_ATOMS:
+            np.linalg.norm(p_heavy - x, axis=1).min() < MIN_CONTACT_A for x in end_state))
+        fraction = clashing / len(end_state)
+        if fraction > MAX_CLASHING_FRACTION or contact < SUPERIMPOSED_A:
             raise ValueError(
-                f'{clashing} ligand heavy atoms are within {MIN_CONTACT_A:g} A of the protein '
-                f'(closest {contact:.2f} A): the ligand overlaps {protein_pdb}. The mol2 files '
-                '(or --pose) and the protein must share one coordinate frame, with the '
-                'ligands posed in the binding site')
-        if contact < MIN_CONTACT_A:
-            log.warning(f'ligand and protein heavy atoms are {contact:.2f} A apart; check the '
-                        'pose for clashes')
+                f'{clashing} of {len(end_state)} heavy atoms of the reference end state (the '
+                f"core and each site's first substituent) are within {MIN_CONTACT_A:g} A of "
+                f'the protein (closest {contact:.2f} A): the ligand overlaps {protein_pdb}. '
+                'The mol2 files (or --pose) and the protein must share one coordinate frame, '
+                'with the ligands posed in the binding site')
+        if clashing:
+            log.warning(
+                f'{clashing} heavy atom(s) of the reference end state are within '
+                f'{MIN_CONTACT_A:g} A of the protein (closest {contact:.2f} A). The '
+                'minimisation at the start of each simulation relieves contacts like these, '
+                'but check the pose: a crystal pose only places the atoms its ligand shares '
+                'with the series, so a substituent the reference ligand lacks is modelled')
+        # Substituents the pose puts into the protein: in MSLD only one per site is
+        # physical at a time, so these are not an error, but their poses are worth a look
+        crowded = {}
+        for name, xyz in sorted(per_file.items()):
+            if not len(xyz):
+                continue
+            nearest = np.array([np.linalg.norm(p_heavy - x, axis=1).min() for x in xyz])
+            n = int((nearest < MIN_CONTACT_A).sum())
+            if n:
+                crowded[name.replace('_frag.pdb', '').replace('.pdb', '')] = {
+                    'atoms_within': n, 'closest_a': round(float(nearest.min()), 2)}
+        if crowded:
+            worst = sorted(crowded.items(), key=lambda kv: -kv[1]['atoms_within'])
+            named = ', '.join(f"{k} ({v['atoms_within']} atoms, {v['closest_a']} A)"
+                              for k, v in worst[:8])
+            log.warning(f'{len(crowded)} part(s) of the hybrid ligand reach within '
+                        f'{MIN_CONTACT_A:g} A of the protein in the pose, so the series does '
+                        f'not all fit the site equally: {named}'
+                        + ('; ...' if len(crowded) > 8 else ''))
         if protein_charge is None:
             if toppar is None:
                 raise ValueError('give --toppar (or set CHARMM_TOPPAR) to read the protein '
@@ -233,7 +288,7 @@ def write_leg(build_dir, leg_dir, name: str, nsubs, ligand_charge: float, *,
         (prep / 'protein.pdb').write_text('\n'.join(atom_lines + ['TER', 'END']) + '\n')
         for segid, recs in segments.items():
             first, last = prot.segment_patches(recs, termini)
-            kind = 'protein' if first != 'NONE' else 'other'
+            kind = _segment_kind(recs, first)
             path = segdir / f'{segid.lower()}.pdb'
             path.write_text('\n'.join([line for line in atom_lines
                                        if line[72:76].strip() == segid] + ['TER', 'END']) + '\n')
@@ -278,6 +333,7 @@ def write_leg(build_dir, leg_dir, name: str, nsubs, ligand_charge: float, *,
         'protein_charge': None if protein_charge is None else round(protein_charge, 6),
         'shift_a': [round(float(v), 3) for v in shift],
         'ligand_protein_contact_a': None if contact is None else round(contact, 2),
+        'crowded_substituents': crowded,
         'segments': [line.split()[0] for line in seg_lines[1:]],
         'nsubs': list(nsubs),
     }

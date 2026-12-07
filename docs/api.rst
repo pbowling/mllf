@@ -33,6 +33,8 @@ For preparing ligands and legs with ``mllf prep``, see :doc:`preparing`.
    mllf.prep.groups
    mllf.prep.config
    mllf.prep.protein
+   mllf.prep.titration
+   mllf.prep.loops
    mllf.prep.solvate
    mllf.prep.system
 

@@ -70,6 +70,29 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     g.add_argument('--protein', type=Path, default=None, metavar='PDB',
                    help='CHARMM-style protein PDB (CHARMM residue names, a segment ID per '
                         "chain) in the ligands' frame; adds the protein leg")
+    g.add_argument('--model-loops', action='store_true',
+                   help="build --protein's unresolved residues with MODELLER, keeping every "
+                        'observed atom (needs MODELLER and its licence; implies '
+                        '--prepare-protein)')
+    g.add_argument('--sequence', type=Path, default=None, metavar='FASTA',
+                   help='full sequence per chain for --model-loops, when the PDB has no '
+                        'SEQRES records (headers name the chain and its first residue, '
+                        'e.g. ">B 17")')
+    g.add_argument('--keep-waters', choices=('site', 'all', 'none'), default='site',
+                   help="crystal waters kept from --protein: those near the reference "
+                        'ligand, all, or none (default: site)')
+    g.add_argument('--keep-ions', dest='keep_ions', action='store_true', default=True,
+                   help='keep the ions CHARMM parameterizes (default)')
+    g.add_argument('--no-keep-ions', dest='keep_ions', action='store_false',
+                   help='leave out crystallographic ions, for example one from the '
+                        'crystallization buffer')
+    g.add_argument('--prepare-protein', action='store_true',
+                   help='clean --protein for CHARMM first: protein chains only, one segment '
+                        'per chain, and titratable residues named for --ph with PROPKA '
+                        '(HIS -> HSD/HSE/HSP, ASPP, GLUP, LSN, CYM)')
+    g.add_argument('--ph', type=float, default=7.4, metavar='PH',
+                   help='pH the titration states of --prepare-protein are assigned at '
+                        '(default: 7.4)')
     g.add_argument('--termini', choices=('charged', 'capped'), default='charged',
                    help='terminal patches: NTER/CTER or ACE/CT3 (default: charged)')
     g.add_argument('--protein-charge', type=float, default=None, metavar='Q',
@@ -115,6 +138,48 @@ def run(args: argparse.Namespace) -> None:
 
     if args.protein is not None and not args.protein.is_file():
         raise FileNotFoundError(args.protein)
+    if args.prepare_protein or args.model_loops:
+        if args.protein is None:
+            raise UsageError('--prepare-protein and --model-loops need --protein')
+        from mllf.prep.titration import write_charmm_protein
+        args.out.mkdir(parents=True, exist_ok=True)
+        loop_notes: list[str] = []
+        if args.model_loops:
+            from mllf.prep.loops import loop_geometry, model_loops, read_fasta
+            sequences = read_fasta(args.sequence) if args.sequence else None
+            modelled = args.out / f'{args.name}_protein_loops.pdb'
+            built = model_loops(args.protein, modelled, sequences)
+            loop_notes.append('# Unresolved residues built with MODELLER')
+            for chain, runs in sorted(built['built'].items()):
+                loop_notes += [f'chain {chain}: {f}-{last} ({seq})' for f, last, seq in runs]
+            loop_notes += loop_geometry(modelled, built['built'])
+            for chain, runs in sorted(built['skipped'].items()) + sorted(
+                    built['unknown'].items()):
+                loop_notes.append(f'chain {chain}: not built: {runs}')
+            args.protein = modelled
+        # the reference ligand marks the binding site, so its waters can be kept
+        site, waters = None, None if args.keep_waters == 'none' else args.keep_waters
+        if waters == 'site':
+            if args.pose is None:
+                log.warning('--keep-waters site needs --pose to say where the site is, so '
+                            'the crystal waters are left out')
+                waters = None
+            else:
+                from mllf.prep.smiles import read_pose
+                site = read_pose(args.pose).GetConformer().GetPositions()
+        cleaned = args.out / f'{args.name}_protein_charmm.pdb'
+        info = write_charmm_protein(args.protein, cleaned, ph=args.ph,
+                                    keep_ions=args.keep_ions, keep_waters=waters,
+                                    site_xyz=site)
+        header = f"# Titration states at pH {info['ph']:g}"
+        if not info['propka']:
+            header += ' (PROPKA did not run; standard states)'
+        (args.out / f'{args.name}_protein_states.txt').write_text(
+            '\n'.join(loop_notes + ['', header] + info['notes']) + '\n')
+        log.info(f"protein prepared for CHARMM: {cleaned} "
+                 f"({args.name}_protein_states.txt lists the loops and titration states)")
+        args.protein = cleaned
+
     if args.ligand_dir.is_file():
         # a SMILES table: pose the ligands and make their stream files first
         from mllf.prep.smiles import ligands_from_smiles

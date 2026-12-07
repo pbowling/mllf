@@ -63,6 +63,7 @@ The extras are:
 | Extra      | Adds                                                     |
 |------------|----------------------------------------------------------|
 | `analysis` | matplotlib, pandas, scipy and pillow for `mllf analyze`  |
+| `prep`     | propka, for the titration states of `mllf prep --prepare-protein` (MODELLER, for `--model-loops`, needs its own licence and is installed separately) |
 | `dev`      | pytest, flake8, isort, pre-commit, build and twine       |
 
 ### Simulation requirements

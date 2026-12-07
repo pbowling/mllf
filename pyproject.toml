@@ -61,6 +61,10 @@ analysis = [
     "pillow",
     "scipy>=1.9",
 ]
+prep = [
+    # mllf prep --prepare-protein: pKa predictions for the titration states
+    "propka>=3.5",
+]
 dev = [
     "pytest>=7.0",
     "pytest-cov",

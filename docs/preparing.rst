@@ -38,7 +38,8 @@ What You Need
   natural order (``2`` before ``10``). The order numbers the substituents at each site
   after the reference ligand's.
 
-* For the protein leg, a protein PDB file ready for CHARMM:
+* For the protein leg, a protein PDB file ready for CHARMM (``--prepare-protein``
+  makes one from a crystal structure, see `Protein titration states`_):
 
   * in the same frame as the ligands, with the ligands posed in the binding site;
   * CHARMM residue names (``HSD``, ``HSE`` or ``HSP`` for histidine, chosen for each
@@ -110,6 +111,111 @@ Steps
    gives a set of relative binding free energies, and each group's biases are exported
    for :doc:`production`. A rerun of ``mllf prep`` keeps an existing configuration
    unless you give ``--overwrite``.
+
+Protein titration states
+------------------------
+
+A crystal structure names residues by chemistry, while CHARMM names them by protonation
+state, so every titratable residue needs a state before the protein leg is built.
+``--prepare-protein`` does that with `PROPKA
+<https://github.com/jensengroup/propka>`_, which predicts each group's pKa from the
+structure:
+
+.. code-block:: bash
+
+   pip install "mllf[prep]"          # adds propka
+   mllf prep ligands --name kinase --protein 1abc.pdb --prepare-protein --ph 7.4 \
+       --out systems
+
+At the pH of ``--ph`` (default 7.4), a residue whose predicted pKa sits on the protonated
+side takes its protonated CHARMM form:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 30 50
+
+   * - Residue
+     - CHARMM form
+     - When
+   * - ``HIS``
+     - ``HSP``
+     - pKa above the pH; otherwise neutral, as ``HSD`` or ``HSE``
+   * - ``ASP``, ``GLU``
+     - ``ASPP``, ``GLUP``
+     - pKa above the pH
+   * - ``LYS``, ``CYS``
+     - ``LSN``, ``CYM``
+     - pKa below the pH
+
+PROPKA predicts a pKa, not which ring nitrogen of a neutral histidine carries the proton,
+so the tautomer comes from hydrogen bonds: ``HSE`` when only NE2 has an acceptor within
+3.3 Å, otherwise ``HSD``, which is CHARMM's own default. A tyrosine or arginine whose
+predicted pKa would change its state is reported rather than changed, because CHARMM36
+has no deprotonated form for either.
+
+The step also makes the other changes CHARMM needs: one segment per chain
+(``PRO`` and the chain ID), ``CD1`` of isoleucine renamed ``CD``, and ``OXT``,
+hydrogens, waters, ligands, ions and alternate locations past the first removed, so
+hydrogens and missing side-chain atoms are built when the simulation starts. It writes
+``NAME_protein_charmm.pdb`` and ``NAME_protein_states.txt``, which lists every
+assignment with its pKa, and prepares the leg from the cleaned file.
+
+Check the result before running: a pKa within about a unit of the pH is a genuinely
+uncertain assignment, and a histidine at a metal site or in a catalytic triad is worth
+confirming by hand. Without PROPKA installed, the step still cleans the structure and
+assigns histidine tautomers from hydrogen bonds, and every other residue keeps its
+standard state.
+
+Unresolved residues
+-------------------
+
+CHARMM bonds every residue of a segment to the next, so a loop a crystal structure does
+not resolve would become one peptide bond several Angstrom long. ``--model-loops`` builds
+the missing residues with `MODELLER <https://salilab.org/modeller>`_ instead:
+
+.. code-block:: bash
+
+   module load modeller            # MODELLER needs its own academic licence
+   mllf prep ligands --name kinase --protein 1abc.pdb --model-loops \
+       --sequence construct.fasta --prepare-protein --out systems
+
+Only the missing residues are built: every atom the structure resolves is copied back
+afterwards, so the loop is the only new coordinate and nothing observed moves. MODELLER
+needs to know which residues are missing, which a PDB file carries in its ``SEQRES``
+records. Where those are absent, give the full sequence of each chain with
+``--sequence``, as a FASTA file whose headers name the chain and its first residue:
+
+.. code-block:: text
+
+   >A 50
+   DLELERAADVKWEDQAEISGSSPILSITISEDGSMSIK
+   >B 17
+   MLEDGAYRIKQKGILGYSQIGAGVYKEG...
+
+A stretch longer than 12 residues is reported rather than built, as is one no sequence
+names: such a loop is usually disordered, so its modelled conformation would be a guess,
+and splitting the chain there is more honest. ``NAME_protein_states.txt`` lists each loop
+with the length of its peptide bonds and its closest approach to the rest of the
+structure, so a strained join or a clash is visible. The bonds at a join are often a few
+hundredths of an Angstrom from ideal, which the minimisation at the start of each
+simulation relaxes.
+
+What is kept from the structure
+-------------------------------
+
+``--prepare-protein`` keeps the protein chains and the ions CHARMM36 parameterizes
+(``ZN2``, ``SOD``, ``CLA``, ``MG`` and the rest of ``toppar_water_ions.str``) as segment
+``XION``. ``--no-keep-ions`` leaves them out, which is the right choice for an ion that
+comes from the crystallization buffer rather than the biology.
+
+``--keep-waters site`` keeps the crystal waters within 3.5 Å of the reference ligand
+(``--pose``) as segment ``XWAT``, so the waters a ligand hydrogen bonds to survive into
+the simulation; ``all`` keeps every water and ``none`` keeps none. The added water box
+is built around whatever is kept, so retained waters are not duplicated.
+
+Anything else in the file (the crystal ligand, a cofactor, an ion CHARMM has no
+parameters for) is reported and left out: the ligand comes from the series, and a
+cofactor cannot be simulated without parameters of its own.
 
 Starting from SMILES
 --------------------
@@ -307,6 +413,14 @@ Limitations
   ``lpsites.inp``, which ``msld_flat.py`` streams, but no series with lone pairs has
   been run through CHARMM with ``mllf prep`` yet.
 * **Vacuum legs** are not written; ``msld_flat.py`` uses PME in a periodic box.
+* **Poses are not refined against the protein.** Each ligand is minimized in vacuo with
+  its common core held on the reference, and conformers are only ranked by how few
+  protein contacts they make, so a substituent the reference ligand does not have can be
+  left overlapping the protein. ``mllf prep`` reports every part of the hybrid ligand
+  within 2 Å of the protein, with its closest distance, and refuses the leg only when
+  more than a quarter of the reference end state clashes, which means the pose and the
+  protein are in different frames. Check the reported contacts, and refine those poses
+  if they matter.
 * **Restraints.** The protein leg has none. Add backbone restraints to the leg's
   ``msld_flat.py`` if your protein needs them.
 
@@ -325,6 +439,11 @@ Troubleshooting
    The mol2 files and the protein PDB are in different frames. Pose the ligands in the
    protein's binding site.
 
+``N of M heavy atoms of the reference end state are within 2 A of the protein``
+   The ligands and the protein are in different coordinate frames. Pose the ligands in
+   the binding site, and give the reference pose with ``--pose``.
+
 ``no topology charge for HIS``
-   Rename each histidine to ``HSD``, ``HSE`` or ``HSP``, or give the charge with
-   ``--protein-charge``.
+   Rename each histidine to ``HSD``, ``HSE`` or ``HSP``, or let
+   ``--prepare-protein`` assign them (`Protein titration states`_), or give the charge
+   with ``--protein-charge``.

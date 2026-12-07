@@ -570,3 +570,181 @@ def test_stream_files_for_another_cgenff_version_are_reported(tmp_path, capsys):
                                out, toppar=toppar)
     shown = capsys.readouterr().out          # mllf's messages go to stdout (conftest)
     assert "CGenFF ['5.0']" in shown and 'is CGenFF 4.6' in shown
+
+
+# Titration states and CHARMM-ready proteins
+
+def _his_pdb(path, ne2_acceptor=True, nd1_acceptor=False):
+    """A histidine with a neighbouring serine whose OG sits near ND1, NE2 or neither."""
+    his = {'N': (0.0, 0.0, 0.0), 'CA': (1.46, 0.0, 0.0), 'C': (2.0, 1.4, 0.0),
+           'CB': (1.9, -0.8, 1.2), 'CG': (3.3, -1.2, 1.2), 'ND1': (4.0, -2.3, 1.7),
+           'CD2': (4.2, -0.4, 0.6), 'CE1': (5.3, -2.1, 1.5), 'NE2': (5.4, -0.9, 0.9)}
+    records = [(n, 'HIS', 10, 'PROA', np.array(x)) for n, x in his.items()]
+    og = None
+    if ne2_acceptor:
+        og = np.array(his['NE2']) + np.array([2.8, 0.0, 0.0])
+    elif nd1_acceptor:
+        og = np.array(his['ND1']) + np.array([-2.8, 0.0, 0.0])
+    if og is not None:
+        records += [('OG', 'SER', 20, 'PROA', og), ('CB', 'SER', 20, 'PROA', og + 1.4)]
+    write_pdb(path, records)
+    return path
+
+
+def test_neutral_histidine_tautomer_follows_its_hydrogen_bonds(tmp_path):
+    from mllf.prep.titration import titration_states
+    for kwargs, expected in [({'ne2_acceptor': True}, 'HSE'),
+                             ({'ne2_acceptor': False, 'nd1_acceptor': True}, 'HSD'),
+                             ({'ne2_acceptor': False}, 'HSD')]:
+        records = [line for line in
+                   _his_pdb(tmp_path / 'h.pdb', **kwargs).read_text().splitlines()
+                   if line.startswith('ATOM')]
+        states, notes = titration_states(records, {}, ph=7.4)
+        assert states[('A', 10)] == expected, kwargs
+        assert any('no pKa; geometry' in n for n in notes)
+
+
+@pytest.mark.parametrize('resname, pka, expected', [
+    ('HIS', 9.0, 'HSP'),        # pKa above the pH: protonated
+    ('HIS', 6.6, 'HSD'),        # below: neutral, tautomer from geometry
+    ('ASP', 8.5, 'ASPP'),
+    ('ASP', 3.8, 'ASP'),
+    ('GLU', 9.1, 'GLUP'),
+    ('LYS', 6.0, 'LSN'),        # pKa below the pH: deprotonated
+    ('LYS', 10.5, 'LYS'),
+    ('CYS', 5.5, 'CYM'),
+])
+def test_titration_states_follow_the_predicted_pka(tmp_path, resname, pka, expected):
+    from mllf.prep.titration import titration_states
+    _his_pdb(tmp_path / 'h.pdb', ne2_acceptor=False)
+    records = [line.replace('HIS', resname) for line
+               in (tmp_path / 'h.pdb').read_text().splitlines() if line.startswith('ATOM')]
+    states, _ = titration_states(records, {('A', 10, resname): pka}, ph=7.4)
+    assert states.get(('A', 10), resname) == expected
+
+
+def test_charmm_protein_keeps_the_protein_and_names_its_segments(tmp_path):
+    from mllf.prep.titration import write_charmm_protein
+    _his_pdb(tmp_path / 'raw.pdb', ne2_acceptor=False)
+    extra = [
+        'HETATM    1  O   HOH A 900      10.000  10.000  10.000  1.00  0.00           O',
+        'HETATM    2  C1  LIG A 201       0.000   1.000   2.000  1.00  0.00           C',
+        'ATOM      3  HA  HIS A  10       1.000   1.000   1.000  1.00  0.00           H',
+        'ATOM      4  CD1 ILE A  11       3.000   4.000   5.000  1.00  0.00           C',
+        'ATOM      5  OXT ILE A  11       3.500   4.500   5.500  1.00  0.00           O',
+    ]
+    (tmp_path / 'raw.pdb').write_text((tmp_path / 'raw.pdb').read_text()
+                                      + '\n'.join(extra) + '\n')
+    info = write_charmm_protein(tmp_path / 'raw.pdb', tmp_path / 'out.pdb', use_propka=False)
+    text = (tmp_path / 'out.pdb').read_text()
+    assert info['dropped'] == {'hydrogen': 1, 'water': 1, 'hetero': 1, 'terminal_oxygen': 1}
+    assert 'HOH' not in text and 'LIG' not in text and 'OXT' not in text
+    assert ' CD  ILE' in text and ' CD1' not in text        # CHARMM's isoleucine
+    assert info['chains'] == {'PROA': (10, 11)}
+    assert all(line[72:76].strip() == 'PROA' for line in text.splitlines()
+               if line.startswith('ATOM'))
+    assert info['states'] == {'A10': 'HSD'} and not info['propka']
+
+
+def test_charmm_protein_without_protein_atoms_is_refused(tmp_path):
+    from mllf.prep.titration import write_charmm_protein
+    (tmp_path / 'lig.pdb').write_text(
+        'HETATM    1  C1  LIG A 201       0.000   1.000   2.000  1.00  0.00           C\n')
+    with pytest.raises(ValueError, match='no protein ATOM records'):
+        write_charmm_protein(tmp_path / 'lig.pdb', tmp_path / 'out.pdb', use_propka=False)
+
+
+# Missing residues and retained crystal waters and ions
+
+def _gapped_pdb(path, gap=(3, 4)):
+    """Three-residue-per-chain backbones with a gap in chain B, as a crystal file would."""
+    records = []
+    for chain, resids in (('A', [1, 2]), ('B', [1, 2, 5, 6])):
+        for i, resid in enumerate(resids):
+            base = np.array([3.8 * resid, 0.0, 0.0 if chain == 'A' else 10.0])
+            for name, dx in [('N', 0.0), ('CA', 1.46), ('C', 2.5)]:
+                records.append((name, 'ALA', resid, f'PRO{chain}', base + [dx, 0.0, 0.0]))
+    write_pdb(path, records)
+    # a crystal PDB carries the chain in column 22, which write_pdb leaves blank
+    text = '\n'.join(f'{line[:21]}{line[72:76].strip()[-1]}{line[22:]}'
+                     if line.startswith('ATOM') else line
+                     for line in path.read_text().splitlines())
+    path.write_text(text + '\n')
+    return path
+
+
+def test_missing_residues_found_from_a_sequence(tmp_path):
+    from mllf.prep.loops import missing_residues
+    _gapped_pdb(tmp_path / 'g.pdb')
+    assert missing_residues(tmp_path / 'g.pdb') == {'B': [(3, 4, 'XX')]}
+    seqs = {'A': {1: 'A', 2: 'A'}, 'B': {1: 'A', 2: 'A', 3: 'G', 4: 'K', 5: 'A', 6: 'A'}}
+    assert missing_residues(tmp_path / 'g.pdb', seqs) == {'B': [(3, 4, 'GK')]}
+
+
+def test_fasta_sequences_carry_their_first_residue_number(tmp_path):
+    from mllf.prep.loops import read_fasta
+    (tmp_path / 's.fasta').write_text('>B 17\nMLE\nDG\n\n>A\nAC\n')
+    assert read_fasta(tmp_path / 's.fasta') == {
+        'B': {17: 'M', 18: 'L', 19: 'E', 20: 'D', 21: 'G'}, 'A': {1: 'A', 2: 'C'}}
+    (tmp_path / 'bad.fasta').write_text('ACGT\n')
+    with pytest.raises(ValueError, match='no FASTA records'):
+        read_fasta(tmp_path / 'bad.fasta')
+
+
+def test_long_or_unnamed_gaps_are_reported_and_the_file_is_unchanged(tmp_path, capsys):
+    from mllf.prep.loops import model_loops
+    _gapped_pdb(tmp_path / 'g.pdb')
+    report = model_loops(tmp_path / 'g.pdb', tmp_path / 'out.pdb')      # no sequence
+    assert report['unknown'] == {'B': [(3, 4)]} and not report['built']
+    assert (tmp_path / 'out.pdb').read_text() == (tmp_path / 'g.pdb').read_text()
+    assert 'no sequence names them' in capsys.readouterr().out
+    seqs = {'B': {1: 'A', 2: 'A', 3: 'G', 4: 'K', 5: 'A', 6: 'A'}}
+    report = model_loops(tmp_path / 'g.pdb', tmp_path / 'out2.pdb', seqs, max_loop=1)
+    assert report['skipped'] == {'B': [(3, 4, '2 residues')]} and not report['built']
+
+
+def test_crystal_ions_and_site_waters_are_kept_as_their_own_segments(tmp_path):
+    from mllf.prep.titration import CRYSTAL_ION_SEGID, CRYSTAL_WATER_SEGID, write_charmm_protein
+    _his_pdb(tmp_path / 'raw.pdb', ne2_acceptor=False)
+    site = np.array([[20.0, 0.0, 0.0]])
+    extra = [
+        'HETATM    1 ZN    ZN  B 301      10.000   0.000   0.000  1.00  0.00          ZN',
+        'HETATM    2  O   HOH A 901      20.000   1.000   0.000  1.00  0.00           O',
+        'HETATM    3  O   HOH A 902      40.000   0.000   0.000  1.00  0.00           O',
+        'HETATM    4  C1  LIG A 201       0.000   1.000   2.000  1.00  0.00           C',
+    ]
+    (tmp_path / 'raw.pdb').write_text((tmp_path / 'raw.pdb').read_text()
+                                      + '\n'.join(extra) + '\n')
+    info = write_charmm_protein(tmp_path / 'raw.pdb', tmp_path / 'out.pdb', use_propka=False,
+                                keep_waters='site', site_xyz=site, site_cutoff_a=3.5)
+    text = (tmp_path / 'out.pdb').read_text()
+    assert info['kept'] == {'ions': {'ZN2': 1}, 'waters': 1}     # the far water is dropped
+    assert info['dropped']['water'] == 1 and info['dropped']['hetero'] == 1
+    assert 'ZN2' in text and CRYSTAL_ION_SEGID in text
+    assert ' OH2  TIP3' in text and CRYSTAL_WATER_SEGID in text
+    # without retention, both are dropped
+    plain = write_charmm_protein(tmp_path / 'raw.pdb', tmp_path / 'bare.pdb', use_propka=False,
+                                 keep_ions=False, keep_waters=None)
+    assert plain['kept'] == {'ions': {}, 'waters': 0}
+    assert 'ZN2' not in (tmp_path / 'bare.pdb').read_text()
+
+
+def test_site_waters_need_the_site_coordinates(tmp_path):
+    from mllf.prep.titration import write_charmm_protein
+    _his_pdb(tmp_path / 'raw.pdb', ne2_acceptor=False)
+    with pytest.raises(ValueError, match='needs site_xyz'):
+        write_charmm_protein(tmp_path / 'raw.pdb', tmp_path / 'out.pdb', use_propka=False,
+                             keep_waters='site')
+
+
+@pytest.mark.parametrize('resnames, patch, expected', [
+    ({'TIP3'}, 'NONE', 'water'),
+    ({'ZN2'}, 'NONE', 'ions'),
+    ({'SOD', 'CLA'}, 'NONE', 'ions'),
+    ({'ALA', 'GLY'}, 'ACE', 'protein'),
+    ({'HEM'}, 'NONE', 'other'),
+])
+def test_segment_kinds_tell_water_and_ions_from_chains(resnames, patch, expected):
+    from mllf.prep.system import _segment_kind
+    records = [{'resname': r} for r in resnames]
+    assert _segment_kind(records, patch) == expected
