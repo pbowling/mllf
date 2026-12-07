@@ -44,6 +44,13 @@ class PretrainOptions:
         system_emphasis: {system-name substring: weight} up-weighting in the loss.
         init_checkpoint: start from this checkpoint's policy_state.
         resume_checkpoint: continue an interrupted run (same data and output dir).
+        data_cache: file of the prepared data (selected runs, graphs, targets,
+            pairwise weights, per-pair advantages; ``trainer.prepare_data``):
+            loaded when it exists, so runs that differ only in training
+            settings (learning rate, AWR temperature, epochs, ...) share one
+            preparation, else written after preparing. A cache prepared with
+            other selection, reward or unimol settings is refused.
+        prepare_only: write the data cache and stop before training.
 
     Bayesian heads (``bayesian_init``):
         bayesian_heads: also write best/final_policy_bayesian.pt.
@@ -74,6 +81,8 @@ class PretrainOptions:
     data_hygiene: bool = True
     init_checkpoint: Path | None = None
     resume_checkpoint: Path | None = None
+    data_cache: Path | None = None
+    prepare_only: bool = False
 
 
 @dataclass(frozen=True)

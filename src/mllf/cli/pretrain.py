@@ -204,6 +204,22 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
              "early-stopping state, then runs the remaining epochs and the post-passes.",
     )
     parser.add_argument(
+        "--data-cache",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help="Prepared data (selected runs, graphs, targets, weights): loaded when FILE "
+             "exists, skipping loading and graph building, else written after preparing. "
+             "Runs that differ only in training settings (--learning-rate, "
+             "--awr-temperature, --epochs, ...) can share one; a cache prepared with other "
+             "selection, reward or unimol settings is refused.",
+    )
+    parser.add_argument(
+        "--prepare-only",
+        action="store_true",
+        help="Write --data-cache and stop before training.",
+    )
+    parser.add_argument(
         "--max-runs",
         type=int,
         default=None,
@@ -357,8 +373,15 @@ def _run(args: argparse.Namespace, dirs: list[str]) -> None:
 
     with open(args.config) as f:
         config = yaml.safe_load(f)
-    all_runs = load_runs_from_dirs(dirs)
-    log.info(f"\nTotal runs from all directories: {len(all_runs)}")
+    if args.prepare_only and args.data_cache is None:
+        log.error("Error: --prepare-only needs --data-cache")
+        sys.exit(1)
+    if args.data_cache is not None and args.data_cache.exists() and not args.prepare_only:
+        all_runs = []            # the cache holds the selected runs
+        log.info(f"\nUsing the prepared data in {args.data_cache}")
+    else:
+        all_runs = load_runs_from_dirs(dirs)
+        log.info(f"\nTotal runs from all directories: {len(all_runs)}")
     if args.max_runs is not None and len(all_runs) > args.max_runs:
         all_runs = random.Random(0).sample(all_runs, args.max_runs)
         log.info(f"Sampled {len(all_runs)} runs (--max-runs, seed 0)")
@@ -390,7 +413,11 @@ def _run(args: argparse.Namespace, dirs: list[str]) -> None:
         data_hygiene=not args.no_data_hygiene,
         init_checkpoint=args.init_checkpoint,
         resume_checkpoint=args.resume_checkpoint,
+        data_cache=args.data_cache,
+        prepare_only=args.prepare_only,
     ))
+    if args.prepare_only:
+        return
     if args.analyze or config.get('analysis'):
         _analyze(args)
 

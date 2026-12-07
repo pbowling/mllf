@@ -678,6 +678,71 @@ def _write_metadata(config: dict, unimol: UnimolSettings, opts: PretrainOptions,
         json.dump(metadata, f, indent=2)
 
 
+# the options and config sections that shape the prepared data (``prepare_data``)
+DATA_CACHE_KEYS = ('use_best_only', 'filter_outliers', 'outlier_std_threshold',
+                   'min_reward_threshold', 'min_transitions', 'stratified_negative_fraction',
+                   'max_runs_per_combo', 'cap_exempt_ns', 'use_per_pair_awr', 'data_hygiene',
+                   'reward_weighted')
+
+
+def _data_key(config: dict, opts: PretrainOptions) -> dict:
+    return {'options': {k: getattr(opts, k) for k in DATA_CACHE_KEYS},
+            'reward': config.get('reward', {}), 'unimol': config.get('unimol', {})}
+
+
+def prepare_data(runs: list[dict], config: dict, opts: PretrainOptions,
+                 unimol: UnimolSettings, output_dir: Path) -> dict | None:
+    """Everything training reads that does not depend on the training settings:
+    the selected runs (``select_runs``), their graphs and targets
+    (``build_run_inputs``), pairwise confidence weights, per-pair advantages
+    and run rewards. None when no run survives selection."""
+    reward_config = config.get('reward', {})
+    runs = select_runs(runs, opts, reward_config)
+    if runs is None:
+        return None
+    if 'vocabulary' in config:
+        log.info("  Note: the 'vocabulary' config block is no longer used and is ignored")
+    inputs = build_run_inputs(runs, unimol, output_dir)
+    weights_cache = build_pairwise_weights(runs, inputs.nsubs_by_system, opts.data_hygiene)
+    advantages = (build_pair_advantages(runs, inputs.graph_cache, reward_config)
+                  if opts.use_per_pair_awr else None)
+    reward_weighted = opts.reward_weighted
+    if assign_run_rewards(runs, reward_config) == 0 and reward_weighted:
+        log.warning("  Warning: all rewards zero or negative; disabling reward weighting.")
+        reward_weighted = False
+    return {'runs': runs, 'inputs': inputs, 'weights_cache': weights_cache,
+            'advantages': advantages, 'reward_weighted': reward_weighted}
+
+
+def save_data_cache(path, data: dict, config: dict, opts: PretrainOptions) -> None:
+    """Write ``prepare_data``'s result with the settings that shaped it."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + '.tmp')
+    torch.save({'key': _data_key(config, opts), **data}, tmp)
+    tmp.replace(path)
+    log.info(f"  Data cache written: {path} ({path.stat().st_size / 1e9:.2f} GB)")
+
+
+def load_data_cache(path, config: dict, opts: PretrainOptions) -> dict | None:
+    """The prepared data from ``path`` (None if path is None or missing).
+    Raises ValueError if it was prepared with other selection, reward or
+    unimol settings."""
+    if path is None or not Path(path).exists():
+        return None
+    data = torch.load(path, map_location='cpu', weights_only=False)
+    key, want = data.pop('key', None), _data_key(config, opts)
+    if key != want:
+        diff = [k for k in want['options'] if (key or {}).get('options', {}).get(k)
+                != want['options'][k]]
+        diff += [k for k in ('reward', 'unimol') if (key or {}).get(k) != want[k]]
+        raise ValueError(f"{path} was prepared with other settings ({', '.join(diff)}); "
+                         "prepare a new cache or match them")
+    log.info(f"  Data cache loaded: {path} ({len(data['runs'])} runs, "
+             f"{data['inputs'].n_ok} with valid graphs); loading and graph building skipped")
+    return data
+
+
 def pretrain_with_runs(runs: list[dict], output_dir: Path, config: dict,
                        options: PretrainOptions | None = None, **kwargs) -> None:
     """Behavior-clone a UnimolPolicy on collected runs (``runs.load_pretraining_runs``).
@@ -700,18 +765,27 @@ def pretrain_with_runs(runs: list[dict], output_dir: Path, config: dict,
     device = torch.device(opts.device if opts.device is not None
                           else 'cuda' if torch.cuda.is_available() else 'cpu')
     log.info(f"Using device: {device}")
-    if len(runs) == 0:
+    if len(runs) == 0 and not (opts.data_cache and Path(opts.data_cache).exists()):
         log.error("Error: No valid runs found")
         return
 
     reward_config = config.get('reward', {})
-    runs = select_runs(runs, opts, reward_config)
-    if runs is None:
-        return
-    if 'vocabulary' in config:
-        log.info("  Note: the 'vocabulary' config block is no longer used and is ignored")
-
     unimol = UnimolSettings.from_config(config)
+    with log_to_file(output_dir / LOG_FILE), WarningSummary(show_template=True, width=120):
+        data = load_data_cache(opts.data_cache, config, opts)
+        if data is None:
+            data = prepare_data(runs, config, opts, unimol, output_dir)
+            if data is None:
+                return
+            if opts.data_cache is not None:
+                save_data_cache(opts.data_cache, data, config, opts)
+        if opts.prepare_only:
+            log.info(f"\n--prepare-only: data cache written to {opts.data_cache}; no training")
+            return
+    runs, inputs = data['runs'], data['inputs']
+    weights_cache, advantages = data['weights_cache'], data['advantages']
+    reward_weighted = data['reward_weighted']
+
     _print_setup(unimol)
     policy = build_policy(config, unimol, device)
     if opts.init_checkpoint is not None:
@@ -732,15 +806,6 @@ def pretrain_with_runs(runs: list[dict], output_dir: Path, config: dict,
 
     # Warnings (one per run and file, often) are summarized once at the end.
     with log_to_file(output_dir / LOG_FILE), WarningSummary(show_template=True, width=120):
-        inputs = build_run_inputs(runs, unimol, output_dir)
-        weights_cache = build_pairwise_weights(runs, inputs.nsubs_by_system, opts.data_hygiene)
-        advantages = (build_pair_advantages(runs, inputs.graph_cache, reward_config)
-                      if opts.use_per_pair_awr else None)
-        reward_weighted = opts.reward_weighted
-        if assign_run_rewards(runs, reward_config) == 0 and reward_weighted:
-            log.warning("  Warning: all rewards zero or negative; disabling reward weighting.")
-            reward_weighted = False
-
         log.info(f"\nBehavior cloning: up to {opts.epochs} epochs on {len(runs)} runs "
                  f"({inputs.n_ok} with valid graphs)"
                  + ("; reward-weighted loss" if reward_weighted else ""))
