@@ -95,6 +95,9 @@ class EpochOptions:
         name and settings (per-pair stage counts, short-run success test).
     run_steps_fn(system, combo name) -> (equil, prod) or None: each run's
         length (None: the system template's full length).
+    full_steps_fn(system) -> (equil, prod) or None: the system's full-length
+        run (stage key full_run_steps; None: the template's), against which
+        a run is judged short.
     explicit_combos: combo path -> info for combos in no manifest
         (``combo_sets``), so their directories can be created.
     replay_cache: replay sets for the hindsight regression, by cache path;
@@ -117,6 +120,7 @@ class EpochOptions:
     update_shared: bool = True
     stage_of_system: dict[str, str] | None = None
     run_steps_fn: Callable[[str, str], tuple[int, int] | None] | None = None
+    full_steps_fn: Callable[[str], tuple[int, int] | None] | None = None
     stage_cfg_of_system: dict[str, dict] | None = None
     explicit_combos: dict[str, dict] | None = None
     replay_cache: dict[str, list] = field(default_factory=dict)
@@ -318,14 +322,19 @@ class EpochRun:
                 float(st.get('explore_min_fraction', 0.2)))
 
     def is_short_run(self, combo_path, epoch_dir) -> bool:
-        """Simulated well under (< half) the template's full length."""
+        """Simulated well under (< half) the system's full length: its
+        stage's full_run_steps (full_steps_fn), else the template's."""
         if self.opts.run_steps_fn is None:
             return False
-        tpl = self.template(self.sys_cfg(combo_path))
+        sys_cfg = self.sys_cfg(combo_path)
+        tpl = self.template(sys_cfg)
         ns = simulated_ns(Path(epoch_dir) / 'output.out')
         if tpl is None or ns is None:
             return False
-        return ns < 0.5 * (tpl['equil'] + tpl['prod']) * tpl['timestep'] / 1000.0
+        full = (self.opts.full_steps_fn(sys_cfg.get('name', 'unknown'))
+                if self.opts.full_steps_fn else None)
+        full_steps = sum(full) if full else tpl['equil'] + tpl['prod']
+        return ns < 0.5 * full_steps * tpl['timestep'] / 1000.0
 
     # -- proposals ----------------------------------------------------------
     def with_pair_offsets(self, actions, data, combo_path, sys_cfg):

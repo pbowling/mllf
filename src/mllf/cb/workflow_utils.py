@@ -57,6 +57,48 @@ def template_steps(input_dir) -> dict[str, float] | None:
             'timestep': float(m_t.group(1)) if m_t else 0.002}
 
 
+DEFAULT_TIMESTEP_PS = 0.002
+DEFAULT_EQUIL_SHARE = 0.25      # without a template: a quarter of the run equilibration
+
+
+def run_length(spec, tpl: dict | None = None) -> tuple[int, int] | None:
+    """(equil, prod) MD steps from a run-length setting (stage keys
+    ``run_steps``, ``full_run_steps``, ``group_run_steps``, ...), in one of
+    three forms:
+
+    * ``{equil, prod}``: MD steps;
+    * ``{equil_ns, prod_ns}``: ns of each, at the template's time step;
+    * ``{ns}``: the whole run in ns, split between equilibration and
+      production as the template splits its own run.
+
+    ``tpl`` is the system's ``template_steps`` (without one: a 2 fs step and a
+    quarter of the run equilibration). None for an empty setting; ValueError
+    for any other form, or for no production or negative equilibration."""
+    if not spec:
+        return None
+    expected = 'expected {equil, prod}, {equil_ns, prod_ns} or {ns}'
+    if not isinstance(spec, dict):
+        raise ValueError(f"run length {spec!r}: {expected}")
+    dt_ns = float((tpl or {}).get('timestep') or DEFAULT_TIMESTEP_PS) / 1000.0
+    if 'equil' in spec and 'prod' in spec:
+        equil, prod = int(spec['equil']), int(spec['prod'])
+    elif 'equil_ns' in spec and 'prod_ns' in spec:
+        equil = int(round(float(spec['equil_ns']) / dt_ns))
+        prod = int(round(float(spec['prod_ns']) / dt_ns))
+    elif 'ns' in spec:
+        total = int(round(float(spec['ns']) / dt_ns))
+        tpl_total = (tpl or {}).get('equil', 0) + (tpl or {}).get('prod', 0)
+        share = tpl['equil'] / tpl_total if tpl_total > 0 else DEFAULT_EQUIL_SHARE
+        equil = int(round(total * share))
+        prod = total - equil
+    else:
+        raise ValueError(f"run length {spec!r}: {expected}")
+    if prod <= 0 or equil < 0:
+        raise ValueError(f"run length {spec!r}: {equil} equilibration and {prod} production "
+                         "steps (production must be > 0, equilibration >= 0)")
+    return equil, prod
+
+
 def set_msld_steps(combo_path: Path, equil: int, prod: int) -> bool:
     """Set the equilibration / production MD steps (``esteps`` / ``nsteps``)
     in a combo's copy of msld_flat.py, so run length can change per stage or

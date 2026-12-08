@@ -47,6 +47,7 @@ from mllf.cb.workflow_utils import (
     action_std_score,
     bayesian_variance_score,
     load_bandit_state,
+    run_length,
     save_bandit_state,
     select_combos_by_uncertainty,
     template_steps,
@@ -370,6 +371,25 @@ def _init_curriculum(run: TrainingRun, start_stage_idx: int | None) -> None:
     run.epoch_config = _stage_epoch_config(run, stage)
 
 
+# stage keys that set a run length (workflow_utils.run_length), and group_route's
+RUN_LENGTH_KEYS = ('run_steps', 'full_run_steps', 'group_run_steps', 'bracketed_run_steps')
+ROUTE_RUN_LENGTH_KEYS = ('long_run_steps', 'pairs_run_steps')
+
+
+def _check_run_lengths(stages: list[dict]) -> None:
+    """Raise ValueError at start-up for a run-length setting that
+    ``run_length`` cannot read, naming the stage and key."""
+    for st in stages:
+        route = st.get('group_route') or {}
+        settings = ([(k, st.get(k)) for k in RUN_LENGTH_KEYS]
+                    + [(f'group_route.{k}', route.get(k)) for k in ROUTE_RUN_LENGTH_KEYS])
+        for key, spec in settings:
+            try:
+                run_length(spec)
+            except (TypeError, ValueError) as err:
+                raise ValueError(f"stage {st.get('name')!r} {key}: {err}") from err
+
+
 def _init_per_system(run: TrainingRun) -> None:
     """Per-system stages: each system advances through the stages on its own
     when its stage's ``advance`` criterion holds (mllf.cb.system_stages)."""
@@ -380,6 +400,7 @@ def _init_per_system(run: TrainingRun) -> None:
         raise ValueError("a stage's combo_set needs curriculum.per_system: true")
     if not run.per_system:
         return
+    _check_run_lengths(run.stages)
     run.epoch_config = run.config
     for c in run.train_combos:
         run.combos_by_system.setdefault(run.system_of(c), []).append(c)
@@ -988,35 +1009,60 @@ def add_priorities(run: TrainingRun, plan: EpochPlan) -> None:
     plan.detail_lines.append(msg)
 
 
+def _template(run: TrainingRun, sys_name: str) -> dict | None:
+    """The system's template run (``template_steps`` of its msld_flat.py)."""
+    sys_cfg = next((s for s in getattr(run, 'systems_cfg', None) or ()
+                    if s.get('name') == sys_name), {})
+    return template_steps(sys_cfg['input_dir']) if sys_cfg.get('input_dir') else None
+
+
+def full_run_steps(run: TrainingRun, sys_name: str) -> tuple[int, int] | None:
+    """(equil, prod) of the system's full-length runs: its stage's
+    full_run_steps, else None (the template's own length)."""
+    stage = _system_stage(run, sys_name) if run.per_system else None
+    if not stage or not stage.get('full_run_steps'):
+        return None
+    return run_length(stage['full_run_steps'], _template(run, sys_name))
+
+
 def run_steps(run: TrainingRun, plan: EpochPlan, sys_name: str, combo_name: str):
-    """(equil, prod) MD steps for a combo's run this epoch: the stage's
-    run_steps (short exploratory runs) or, for bracketed pairs,
-    bracketed_run_steps; for group runs the stage's group_run_steps (None,
-    the template's full length, without it); None for pairs awaiting their
-    full-length confirming run."""
+    """(equil, prod) MD steps for a combo's run this epoch, from the stage's
+    run-length keys (each ``{equil, prod}`` steps, ``{equil_ns, prod_ns}`` or
+    ``{ns}``; ``workflow_utils.run_length``); None runs the template's own
+    length.
+
+    * full_run_steps: the full length (default the template's): pairs'
+      full-length confirming runs, every pair run without run_steps, and
+      group runs without group_run_steps;
+    * group_run_steps: group runs; group_route long_run_steps: a group's long
+      runs (default long_factor times its ordinary run);
+    * run_steps: pairs' short exploratory runs; bracketed_run_steps: pairs
+      whose b bracket has closed; group_route pairs_run_steps: pairs reopened
+      for a group's failing substituents."""
     stage = _system_stage(run, sys_name) if run.per_system else None
     if stage is None:
         return None
+    tpl = _template(run, sys_name)
+    full = run_length(stage.get('full_run_steps'), tpl)
     if combo_name in _group_names(run, sys_name):
-        grs = stage.get('group_run_steps')
         long = _long_group_steps(run, sys_name, combo_name, stage)
         if long is not None:
             return long
-        return (int(grs['equil']), int(grs['prod'])) if grs else None
+        return run_length(stage.get('group_run_steps'), tpl) or full
     # group_route pairs_run_steps: pairs reopened for a group's failing
     # substituents run this long instead of the stage's run_steps
     prs = (stage.get('group_route') or {}).get('pairs_run_steps')
     if prs:
         keys = system_stages.combo_pair_keys(sys_name, combo_name)
         if keys and set(keys) <= _reopened_keys(run.stage_state.get(sys_name)):
-            return int(prs['equil']), int(prs['prod'])
+            return run_length(prs, tpl)
     rs = stage.get('run_steps')
     if not rs:
-        return None
+        return full
     awaiting, _ = system_stages.combo_pair_flags(run.bandit_state, sys_name, combo_name,
                                                  stage['name'])
     if awaiting:
-        return None
+        return full
     # Bracketed pairs (b seen on both sides) get longer runs: is the failure
     # a crossing-time problem rather than a bias one? Sticky long runs end
     # once the pair is resolved or retired.
@@ -1028,25 +1074,32 @@ def run_steps(run: TrainingRun, plan: EpochPlan, sys_name: str, combo_name: str)
                 e, stage['name'], stage.get('advance') or {}, run.bandit.offset_prior_sd,
                 *system_stages.retire_terms(k, stage.get('retire_after_epochs'),
                                             retire_rule(plan, stage, sys_name)))):
-        return int(brs['equil']), int(brs['prod'])
-    return int(rs['equil']), int(rs['prod'])
+        return run_length(brs, tpl)
+    return run_length(rs, tpl)
 
 
 def _long_group_steps(run: TrainingRun, sys_name: str, combo_name: str,
                       stage: dict) -> tuple[int, int] | None:
-    """(equil, prod) of a group in its long runs (stage key group_route): the
-    whole run long_factor times the template's, the extra time all production
-    (equilibration unchanged). None when the group is not in long runs."""
+    """(equil, prod) of a group in its long runs (stage key group_route):
+    long_run_steps when set, else the whole run long_factor times the group's
+    ordinary run (group_run_steps, else full_run_steps, else the template's),
+    the extra time all production (equilibration unchanged). None when the
+    group is not in long runs."""
     route = ((run.stage_state.get(sys_name) or {}).get('group_route') or {}).get(combo_name)
     cfg = stage.get('group_route')
     if not cfg or not route or route.get('mode') != 'long':
         return None
-    sys_cfg = next((s for s in run.systems_cfg if s.get('name') == sys_name), {})
-    tpl = template_steps(sys_cfg.get('input_dir', ''))
-    if tpl is None:
+    tpl = _template(run, sys_name)
+    if cfg.get('long_run_steps'):
+        return run_length(cfg['long_run_steps'], tpl)
+    base = (run_length(stage.get('group_run_steps'), tpl)
+            or run_length(stage.get('full_run_steps'), tpl)
+            or ((int(tpl['equil']), int(tpl['prod'])) if tpl else None))
+    if base is None:
         return None
-    total = float(cfg.get('long_factor', 2.0)) * (tpl['equil'] + tpl['prod'])
-    return int(tpl['equil']), int(round(total - tpl['equil']))
+    equil, prod = base
+    total = float(cfg.get('long_factor', 2.0)) * (equil + prod)
+    return equil, int(round(total - equil))
 
 
 def reserve_pool(run: TrainingRun, plan: EpochPlan) -> list[str]:
@@ -1796,6 +1849,7 @@ def run_epoch(run: TrainingRun, epoch: int) -> bool:
             update_shared=run.update_shared,
             stage_of_system=stage_names(run),
             run_steps_fn=functools.partial(run_steps, run, plan) if run.per_system else None,
+            full_steps_fn=functools.partial(full_run_steps, run) if run.per_system else None,
             stage_cfg_of_system=({s: run.stages[run.stage_state[s]['stage']]
                                   for s in plan.active_systems}
                                  if run.per_system else None),

@@ -723,6 +723,17 @@ def test_group_route_long_runs_double_the_run_length(tmp_path):
     assert tl._long_group_steps(run, 's', g, stage) is None
 
 
+def test_group_route_long_runs_double_the_stage_group_run_length(tmp_path):
+    # group_run_steps (0.5 ns) is the base of a long run, not the template's 1 ns
+    (tmp_path / 'msld_flat.py').write_text("esteps = 125000\nnsteps = 375000\n")
+    g = 'group01_site1_subs_1_2_3'
+    stage = {'name': 'g', 'group_route': {'long_factor': 2.0},
+             'group_run_steps': {'equil': 62500, 'prod': 187500}}
+    run = SimpleNamespace(stage_state={'s': {'group_route': {g: {'mode': 'long'}}}},
+                          systems_cfg=[{'name': 's', 'input_dir': str(tmp_path)}])
+    assert tl._long_group_steps(run, 's', g, stage) == (62500, 437500)    # 1 ns in all
+
+
 def test_short_runs_count_without_confirmation():
     ei = torch.tensor([[0, 1], [1, 0]])
     state = {}

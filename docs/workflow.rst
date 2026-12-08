@@ -333,10 +333,48 @@ For each system that has not finished, the driver carries out six steps.
 Run Length
 ~~~~~~~~~~
 
-``run_steps: {equil, prod}`` (MD steps) sets the length of a stage's pair runs. It is
-written into each combination's copy of ``msld_flat.py`` (the ``esteps`` and ``nsteps``
-lines), so the system's template is never changed. Group runs are full length unless
-``group_run_steps`` sets them.
+Each stage sets its run lengths with the keys below. Each length is written into the
+combination's copy of ``msld_flat.py`` (the ``esteps`` and ``nsteps`` lines), so the
+system's template is never changed. A key left out falls back as listed.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Key
+     - Runs it sets (fallback)
+   * - ``full_run_steps``
+     - The full length: pairs' full-length confirming runs, every pair run when
+       ``run_steps`` is not set, and group runs when ``group_run_steps`` is not set
+       (the template's own length).
+   * - ``run_steps``
+     - Pairs' short exploratory runs (``full_run_steps``).
+   * - ``bracketed_run_steps``
+     - Pairs whose b bracket has closed (``run_steps``).
+   * - ``group_run_steps``
+     - Group runs (``full_run_steps``).
+   * - ``group_route: {long_run_steps}``
+     - A group's long runs (``long_factor`` times the group's own run, the extra time
+       all production).
+   * - ``group_route: {pairs_run_steps}``
+     - Pairs reopened for a group's failing substituents (``run_steps``).
+
+Each length takes one of three forms. The ``{ns}`` form keeps the template's split between
+equilibration and production, so ``{ns: 0.5}`` on a template of 0.25 + 0.75 ns gives
+0.125 + 0.375 ns.
+
+.. code-block:: yaml
+
+   run_steps: {equil: 13000, prod: 39000}        # MD steps
+   full_run_steps: {equil_ns: 0.25, prod_ns: 1.0}  # ns of each, at the template's time step
+   group_run_steps: {ns: 0.5}                    # the whole run in ns
+   group_route:
+     long_run_steps: {ns: 2.0}
+
+A run is short when it is less than half the full length (``full_run_steps``, else the
+template's). A short run is judged by the stage's short-run test, and a full-length run by
+the full test. A setting that cannot be read stops the run at start-up, naming the stage
+and key.
 
 A short run has fewer frames and crossings than a full-length one, so a good short run is
 weaker evidence. With ``confirm_full_length: true`` (default), a good short run earns the
@@ -353,6 +391,37 @@ a pair runs ``bracketed_run_steps`` instead of ``run_steps``, and with
 ``partial_runs_to_resolve`` short runs with at least ``partial_min_transitions`` crossings
 (and the short-run minority fraction) also resolve a pair, in place of
 ``advance.successes`` good runs. The offset sd limits still apply.
+
+Choosing Run Lengths
+~~~~~~~~~~~~~~~~~~~~
+
+Shorter runs make each epoch cheaper, but they also make each run weaker evidence. The
+right length balances the simulation time an epoch costs against how often a run can
+show that every substituent is sampled. The suggestions below follow from how the tests
+and the routing treat run length.
+
+**Expect the group test to loosen as runs get shorter.** The end-state test
+(``advance.production``) asks for a share of the production frames at each endpoint and a
+number of endpoint entries per ns of production. Both are rates, so a shorter run needs
+fewer frames and fewer entries in absolute terms, and below a certain length one entry
+per substituent is enough. A group that passes in a short run has therefore shown less
+than one that passes in a long run. Set ``min_entries`` in ``advance.production`` to hold
+every run length to the same minimum number of entries per substituent.
+
+**Give slow legs longer runs.** Shortening runs hurts most where substituents cross
+slowly: solvent and protein legs, and sites whose substituents differ in size, charge or
+ring structure. Vacuum legs usually tolerate shorter runs. A run too short for a
+substituent to leave and re-enter its endpoint fails because of crossing time, not
+because of its biases, and the model then learns from a misleading outcome. Run lengths
+apply to every system in a stage, so to give environments different lengths, run them
+from separate configs.
+
+**Compare lengths at equal simulation time, not equal epochs.** Shorter runs reach
+fewer converged systems per epoch but can pass more groups per simulated ns. Which one
+matters depends on whether wall-clock epochs or GPU time is the limit. Compare candidate
+lengths by groups passed against cumulative ns (``mllf analyze online`` reports both),
+with replicates, since run-to-run spread can be as large as a small change in length.
+
 
 .. _Retiring Pairs:
 
@@ -441,9 +510,10 @@ Stage Settings
      - Scouting results applied at stage entry, and an optional separate tier file.
    * - ``prioritize_unvisited``
      - Run pairs not yet run in this stage ahead of selection (default true).
-   * - ``run_steps`` / ``bracketed_run_steps`` / ``group_run_steps``
-     - ``{equil, prod}`` MD steps for pair runs, for pairs whose b bracket has closed, and
-       for group runs (default the template's full length).
+   * - ``full_run_steps`` / ``run_steps`` / ``bracketed_run_steps`` / ``group_run_steps``
+     - Run lengths for full-length runs, pairs' short runs, pairs whose b bracket has
+       closed, and group runs, each ``{equil, prod}`` MD steps, ``{equil_ns, prod_ns}`` or
+       ``{ns}`` (:ref:`Run Length`).
    * - ``bracketed_runs_sticky``
      - Keep a pair on longer runs until it resolves or retires.
    * - ``confirm_full_length``

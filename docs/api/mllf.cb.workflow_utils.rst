@@ -23,6 +23,7 @@ mllf.cb.workflow\_utils
       load_bandit_state
       parse_simulation_metrics
       record_combo_failure
+      run_length
       save_bandit_state
       select_combos_by_uncertainty
       set_msld_steps
