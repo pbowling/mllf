@@ -104,7 +104,9 @@ def _alf_info(name: str, nsubs, temperature_k: float) -> str:
         'alf_info = {}',
         f"alf_info['name'] = {name!r}",
         f"alf_info['nsubs'] = {list(nsubs)}",
-        "alf_info['nblocks'] = int(np.sum(alf_info['nsubs']))",
+        # ALF calls .tolist() on nblocks (alf/SetVars.py), so it stays a numpy integer;
+        # it converts nsubs itself, which is left a list so mllf's own readers match it
+        "alf_info['nblocks'] = np.sum(alf_info['nsubs'])",
         "alf_info['ncentral'] = 0",
         "alf_info['nreps'] = 1",
         "alf_info['nnodes'] = 1",

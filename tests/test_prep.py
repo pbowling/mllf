@@ -827,3 +827,16 @@ def test_a_kept_ligand_that_no_longer_matches_the_table_is_refused(tmp_path, mon
         ligands_from_smiles(edited, out, LIGANDS / '11.mol2')
     # the same table runs again without complaint
     assert not ligands_from_smiles(table, out, LIGANDS / '11.mol2')
+
+
+def test_alf_info_keeps_nblocks_as_a_numpy_integer(tmp_path):
+    """ALF calls .tolist() on nblocks, so a plain int stops alf.initialize."""
+    import numpy as np
+
+    write_leg(PY_PREP_BUILD, tmp_path / 'benz_solv', 'benz', [6, 5], 0.0, salt_molar=0.0)
+    namespace = {}
+    exec((tmp_path / 'benz_solv' / 'prep' / 'alf_info.py').read_text(), namespace)
+    info = namespace['alf_info']
+    assert hasattr(info['nblocks'], 'tolist') and int(info['nblocks']) == 11
+    assert info['nsubs'] == [6, 5]            # a list, which mllf's own readers parse
+    assert np.sum(info['nsubs']) == info['nblocks']
