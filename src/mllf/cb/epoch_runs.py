@@ -22,6 +22,7 @@ from pathlib import Path
 
 import torch
 
+from mllf.analysis.common import environment_of
 from mllf.cb.bandit_config import BanditConfig
 from mllf.cb.cost_ledger import simulated_ns
 from mllf.cb.graph_build import build_graph_and_data
@@ -122,6 +123,19 @@ class EpochOptions:
 
 
 # small helpers
+
+# submission order: the longest simulations (largest systems) go to the queue first
+SUBMIT_ENVIRONMENT_ORDER = ('protein', 'solvent', 'vacuum')
+
+
+def submission_order(pending: list) -> list:
+    """Pending submissions (combo_path, epoch_dir, actions, logp, sys_cfg) with
+    protein systems first, then solvent, then vacuum, so the longest jobs reach
+    the queue first; the combo order is kept within an environment."""
+    rank = {e: i for i, e in enumerate(SUBMIT_ENVIRONMENT_ORDER)}
+    return sorted(pending, key=lambda p: rank[environment_of(p[4].get('name', ''),
+                                                             p[4].get('solvent_state'))])
+
 
 def sample_actions(policy, x, edge_index, edge_type, deterministic: bool = False,
                    exploration_scale: float = 1.0):
@@ -510,7 +524,8 @@ class EpochRun:
     def prepare_all(self):
         """Phase 1: prepare every combo with a small thread pool. Results are
         handled in combo order, so the epoch's records are deterministic.
-        Returns (pending submissions, counts)."""
+        Returns (pending submissions, counts); the submissions are in
+        submission_order (protein, solvent, vacuum)."""
         # Pre-scan combo_metadata.json once for combos whose dirs don't exist
         # yet (memory O(missing combos), not O(all metadata)). Explicit combos
         # stay findable for reserve-pool replacements too.
@@ -533,6 +548,7 @@ class EpochRun:
             elif kind == 'pending':
                 _, _, cp, ed, act, lp, sc = result
                 pending.append((cp, ed, act, lp, sc))
+        pending = submission_order(pending)
         log.info(f"  Prep done: {counts['cached']} cached, {counts['pending']} to submit, "
                  f"{counts['skip']} skipped, {counts['error']} errors")
         return pending, counts
