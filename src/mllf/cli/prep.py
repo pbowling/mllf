@@ -106,10 +106,15 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                    help='solute to box-edge distance (default: 12 A)')
     g.add_argument('--clearance', type=float, default=2.8, metavar='A',
                    help='closest water oxygen to a solute heavy atom (default: 2.8 A)')
-    g.add_argument('--salt', type=float, default=0.0, metavar='M',
-                   help='added salt (mol/L); counter ions are always added (default: 0)')
-    g.add_argument('--cation', choices=('SOD', 'POT'), default='SOD',
-                   help='cation of the counter ions and salt (default: SOD)')
+    g.add_argument('--salt', type=float, default=0.15, metavar='M',
+                   help='salt added beyond neutralization (mol/L, default: 0.15, '
+                        'physiological saline); 0 adds counter ions only')
+    g.add_argument('--cation', default='SOD', metavar='RESNAME',
+                   help='cation of the salt and the counter ions: SOD, POT, LIT, RUB, '
+                        'CES, MG, CAL, BAR, ZN2 or CD2 (default: SOD)')
+    g.add_argument('--anion', default='CLA', metavar='RESNAME',
+                   help='anion of the salt and the counter ions (default: CLA, the only '
+                        'anion CHARMM36 parameterizes)')
     g.add_argument('--seed', type=int, default=0,
                    help='seed of the ion placement and of embedding from SMILES (default: 0)')
     parser.add_argument('--temperature', type=float, default=298.15, metavar='K',
@@ -236,7 +241,8 @@ def run(args: argparse.Namespace) -> None:
                 else '') + f' ({build / "groups.txt"})')
 
     common = dict(padding_a=args.padding, clearance_a=args.clearance, salt_molar=args.salt,
-                  cation=args.cation, temperature_k=args.temperature, seed=args.seed)
+                  cation=args.cation, anion=args.anion,
+                  temperature_k=args.temperature, seed=args.seed)
     legs = [(args.out / f'{args.name}_solv', {})]
     if args.protein is not None:
         legs.append((args.out / f'{args.name}_prot',

@@ -41,9 +41,7 @@ log = logging.getLogger(__name__)
 
 # Build files copied into every leg.
 LIGAND_FILES = ('core.pdb', 'core.rtf', 'full_ligand.prm', 'lpsites.inp')
-# Ion residues of toppar_water_ions.str, by charge.
-CATIONS = {'SOD': 1, 'POT': 1}
-ANION = 'CLA'
+# The ions and their charges live in mllf.prep.solvate (ION_CHARGES).
 # Water and ion residues of toppar_water_ions.str, which are generated as rigid residues
 # rather than as chains (see _segment_kind).
 WATER_RESNAMES = ('TIP3', 'TP3M')
@@ -127,7 +125,8 @@ def write_leg(build_dir, leg_dir, name: str, nsubs, ligand_charge: float, *,
               protein_charge: float | None = None,
               padding_a: float = solv.DEFAULT_PADDING_A,
               clearance_a: float = solv.DEFAULT_CLEARANCE_A,
-              salt_molar: float = 0.0, cation: str = 'SOD',
+              salt_molar: float = solv.DEFAULT_SALT_M, cation: str = solv.DEFAULT_CATION,
+              anion: str = solv.DEFAULT_ANION,
               temperature_k: float = 298.15, seed: int = 0) -> dict:
     """Write one leg: ``prep/`` and ``msld_flat.py`` in ``leg_dir``.
 
@@ -159,9 +158,10 @@ def write_leg(build_dir, leg_dir, name: str, nsubs, ligand_charge: float, *,
     clearance_a : float
         Smallest water-oxygen to solute heavy-atom distance (Angstrom).
     salt_molar : float
-        Added salt (mol/L); 0 adds counter ions only.
-    cation : {'SOD', 'POT'}
-        Cation of the salt and the counter ions.
+        Salt added beyond neutralization (mol/L, default 0.15); 0 adds counter ions only.
+    cation, anion : str
+        The salt's ions, from :data:`mllf.prep.solvate.ION_CHARGES` (default ``'SOD'``
+        and ``'CLA'``, physiological saline).
     temperature_k : float
         Simulation temperature (K).
     seed : int
@@ -296,7 +296,7 @@ def write_leg(build_dir, leg_dir, name: str, nsubs, ligand_charge: float, *,
 
     heavy_centered = heavy + shift
     waters = solv.solvate(heavy_centered, edge, clearance_a)
-    n_cat, n_an = solv.ion_counts(total_charge, len(waters), salt_molar)
+    n_cat, n_an = solv.ion_counts(total_charge, len(waters), salt_molar, cation, anion)
     rng = np.random.default_rng(seed)
     waters, cat_xyz, an_xyz = solv.place_ions(waters, heavy_centered, n_cat, n_an, edge, rng)
 
@@ -312,7 +312,7 @@ def write_leg(build_dir, leg_dir, name: str, nsubs, ligand_charge: float, *,
     (prep / 'solvent.pdb').write_text('\n'.join(water_lines + ['TER', 'END']) + '\n')
     if n_cat + n_an:
         records = [(cation, cation, i, 'IONS', xyz) for i, xyz in enumerate(cat_xyz, 1)]
-        records += [(ANION, ANION, i, 'IONS', xyz)
+        records += [(anion, anion, i, 'IONS', xyz)
                     for i, xyz in enumerate(an_xyz, len(cat_xyz) + 1)]
         write_pdb(segdir / 'ions.pdb', records)
         seg_lines.append('IONS prep/segments/ions.pdb NONE NONE ions')
@@ -328,7 +328,10 @@ def write_leg(build_dir, leg_dir, name: str, nsubs, ligand_charge: float, *,
         'name': name, 'phase': 'protein' if segments else 'solvent',
         'box_a': round(edge, 6), 'pmegrid': grid, 'waters': int(len(waters)),
         'cations': {cation: int(n_cat)} if n_cat else {},
-        'anions': {ANION: int(n_an)} if n_an else {},
+        'anions': {anion: int(n_an)} if n_an else {},
+        'salt_molar_added': salt_molar,
+        'ion_molarity': {name: round(solv.molarity(n, len(waters)), 4)
+                         for name, n in ((cation, n_cat), (anion, n_an)) if n},
         'ligand_charge': round(ligand_charge, 6),
         'protein_charge': None if protein_charge is None else round(protein_charge, 6),
         'shift_a': [round(float(v), 3) for v in shift],
@@ -338,6 +341,8 @@ def write_leg(build_dir, leg_dir, name: str, nsubs, ligand_charge: float, *,
         'nsubs': list(nsubs),
     }
     (prep / 'prep_summary.json').write_text(json.dumps(summary, indent=1) + '\n')
-    log.info(f"{leg.name}: box {edge:.2f} A (PME grid {grid}), {len(waters)} waters, "
-             f"{n_cat} {cation} and {n_an} {ANION}")
+    reached = ', '.join(f'{name} {n} ({solv.molarity(n, len(waters)):.3f} M)'
+                        for name, n in ((cation, n_cat), (anion, n_an)) if n) or 'no ions'
+    log.info(f'{leg.name}: box {edge:.2f} A (PME grid {grid}), {len(waters)} waters, '
+             f'{reached}')
     return summary

@@ -304,7 +304,7 @@ def make_groups(hybrid, compounds: dict, max_per_site: int = DEFAULT_MAX_PER_SIT
 
     # Compounds not yet end states (substituents at two or more sites) join the group
     # that needs the fewest additions and has room, with matching charges.
-    for name, combo in compounds.items():
+    for combo in compounds.values():
         if any(_covers(g, combo) for g in groups + result.bridges):
             continue
         best = None

@@ -121,6 +121,27 @@ def read_smiles_table(path) -> list[tuple[str, str]]:
     return out
 
 
+def _mismatched(out_dir, existing):
+    """Ligands whose written mol2 is not the molecule the table now asks for.
+
+    Returns ``[(name, written SMILES, table SMILES)]``. A file RDKit cannot read is left
+    to the caller, which would have failed on it anyway.
+    """
+    from rdkit import Chem
+    out = []
+    for name, smiles in existing:
+        written = Chem.MolFromMol2File(str(Path(out_dir) / f'{name}.mol2'), removeHs=True,
+                                       sanitize=True)
+        wanted = Chem.MolFromSmiles(smiles)
+        if written is None or wanted is None:
+            continue
+        have = Chem.MolToSmiles(Chem.RemoveHs(written), isomericSmiles=False)
+        want = Chem.MolToSmiles(Chem.RemoveHs(wanted), isomericSmiles=False)
+        if have != want:
+            out.append((name, have, want))
+    return out
+
+
 def read_pose(path):
     """The posed reference ligand from an SDF/MOL or mol2 file, hydrogens kept."""
     from rdkit import Chem
@@ -428,7 +449,9 @@ def ligands_from_smiles(table_path, out_dir, pose_path=None, protein_pdb=None,
     Writes ``NAME.mol2`` for every ligand (posed on the reference), ``NAME.str`` with
     ``cgenff`` when it is installed, ``mol_list.txt`` in table order and ``poses.txt``
     (core RMSD, protein contacts, CGenFF penalty and notes per ligand). Files already
-    in ``out_dir`` are kept, so a pose or stream file fixed by hand survives a rerun.
+    in ``out_dir`` are kept, so a pose or stream file fixed by hand survives a rerun;
+    a kept file whose molecule no longer matches the table (an edited SMILES, a changed
+    protonation state) is an error rather than silently used.
 
     Parameters
     ----------
@@ -462,6 +485,15 @@ def ligands_from_smiles(table_path, out_dir, pose_path=None, protein_pdb=None,
     if len(table) < 2:
         raise ValueError(f'{table_path}: need at least two ligands, found {len(table)}')
     todo = [(n, s) for n, s in table if not (out / f'{n}.mol2').is_file()]
+    stale = _mismatched(out, [(n, smi) for n, smi in table if (out / f'{n}.mol2').is_file()])
+    if stale:
+        raise ValueError(
+            f'{len(stale)} ligand(s) in {out} no longer match the table: '
+            + ', '.join(f'{n} (file {have}, table {want})' for n, have, want in stale[:4])
+            + ('; ...' if len(stale) > 4 else '')
+            + f'. Files already in {out} are kept so a pose or stream file fixed by hand '
+            'survives a rerun, which means an edited SMILES is otherwise ignored. Delete '
+            'those files (or the directory) and run again')
     report = {}
     if todo:
         pose = read_pose(pose_path) if pose_path else None

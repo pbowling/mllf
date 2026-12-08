@@ -21,12 +21,17 @@ from mllf.file_handling.read_pdb import parse_pdb_records
 
 
 __all__ = [
+    'DEFAULT_ANION',
+    'DEFAULT_CATION',
     'DEFAULT_CLEARANCE_A',
     'DEFAULT_PADDING_A',
+    'DEFAULT_SALT_M',
+    'ION_CHARGES',
     'MIN_BOX_A',
     'box_edge',
     'ion_counts',
     'load_water_box',
+    'molarity',
     'place_ions',
     'pme_grid',
     'solvate',
@@ -51,6 +56,15 @@ ION_MIN_DISTANCE_A = 5.0
 # Molarity of pure water (mol/L at 298 K), to turn a salt concentration into ion
 # pairs per water.
 WATER_MOLARITY_M = 55.5
+# Ions CHARMM36 parameterizes (toppar_water_ions.str), with their charges. A salt is
+# named by one cation and one anion from this table.
+ION_CHARGES = {'LIT': 1, 'SOD': 1, 'POT': 1, 'RUB': 1, 'CES': 1,
+               'MG': 2, 'CAL': 2, 'BAR': 2, 'ZN2': 2, 'CD2': 2,
+               'CLA': -1}
+# 0.15 M NaCl is physiological saline and the usual choice for a CHARMM simulation.
+DEFAULT_SALT_M = 0.15
+DEFAULT_CATION = 'SOD'
+DEFAULT_ANION = 'CLA'
 # Rows per block in the distance calculations (bounds memory to ~10 MB per block).
 _BLOCK = 256
 
@@ -181,8 +195,22 @@ def solvate(solute_heavy_xyz, edge_a: float, clearance_a: float = DEFAULT_CLEARA
     return waters[keep]
 
 
-def ion_counts(net_charge: float, n_waters: int, salt_molar: float = 0.0) -> tuple[int, int]:
-    """Cations and anions that neutralize the box and add salt.
+def molarity(n_ions: int, n_waters: int) -> float:
+    """Concentration (mol/L) of ``n_ions`` in a box holding ``n_waters``.
+
+    The water itself sets the volume, at :data:`WATER_MOLARITY_M` mol/L.
+    """
+    return n_ions * WATER_MOLARITY_M / n_waters if n_waters else 0.0
+
+
+def ion_counts(net_charge: float, n_waters: int, salt_molar: float = DEFAULT_SALT_M,
+               cation: str = DEFAULT_CATION, anion: str = DEFAULT_ANION) -> tuple[int, int]:
+    """Ions that add ``salt_molar`` of salt and then neutralize the box.
+
+    ``salt_molar`` is the salt added beyond neutralization, so a charged solute ends up
+    with slightly more of one ion than the other; :func:`molarity` gives what each
+    species actually reaches. The salt's formula unit follows the two charges, so one
+    unit of a 2:1 salt such as CaCl2 is one cation and two anions.
 
     Parameters
     ----------
@@ -191,19 +219,48 @@ def ion_counts(net_charge: float, n_waters: int, salt_molar: float = 0.0) -> tup
     n_waters : int
         Waters in the box, which set the volume for ``salt_molar``.
     salt_molar : float, optional
-        Added salt concentration (mol/L); 0 neutralizes only.
+        Added salt concentration (mol/L, default 0.15); 0 neutralizes only.
+    cation, anion : str, optional
+        The salt's ions, from :data:`ION_CHARGES` (default ``'SOD'`` and ``'CLA'``).
 
     Returns
     -------
     tuple of int
-        ``(n_cations, n_anions)`` of a monovalent salt.
+        ``(n_cations, n_anions)``.
+
+    Raises
+    ------
+    ValueError
+        If the net charge is not an integer, an ion is not one CHARMM parameterizes, or
+        the two ions do not have opposite signs.
     """
+    for name in (cation, anion):
+        if name not in ION_CHARGES:
+            raise ValueError(f'{name} is not an ion CHARMM36 parameterizes; choose from '
+                             f"{', '.join(sorted(ION_CHARGES))}")
+    z_cation, z_anion = ION_CHARGES[cation], ION_CHARGES[anion]
+    if z_cation <= 0 or z_anion >= 0:
+        raise ValueError(f'{cation} ({z_cation:+d}) and {anion} ({z_anion:+d}) are not a '
+                         'cation and an anion')
     q = round(net_charge)
     if abs(net_charge - q) > 0.01:
         raise ValueError(f'net charge {net_charge:+.4f} e is not an integer; check the '
                          'ligand and protein charges')
-    pairs = round(salt_molar * n_waters / WATER_MOLARITY_M)
-    return pairs + max(-q, 0), pairs + max(q, 0)
+    if salt_molar < 0:
+        raise ValueError(f'salt concentration {salt_molar} is negative')
+    # one formula unit of the salt is neutral: a cation and z_cation/|z_anion| anions
+    units = round(salt_molar * n_waters / WATER_MOLARITY_M)
+    n_cation, n_anion = units, units * (z_cation // -z_anion)
+    # then neutralize what the solute carries, cations first so a divalent cation cannot
+    # overshoot without an anion to correct it
+    residual = q
+    while residual < 0:
+        n_cation += 1
+        residual += z_cation
+    while residual > 0:
+        n_anion += 1
+        residual += z_anion
+    return n_cation, n_anion
 
 
 def place_ions(waters: np.ndarray, solute_heavy_xyz, n_cations: int, n_anions: int,

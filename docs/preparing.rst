@@ -304,10 +304,13 @@ It takes about a second and prints:
    charges renormalized; core changed by -0.006795 e, net charge +0.000000 e
    hybrid ligand in systems/14benz_build: substituents per site [6, 5], net charge +0.000 e
    1 group of at most 6 substituents per site covers the 11 ligands
-   14benz_solv: box 36.00 A (PME grid 36), 1469 waters, 0 SOD and 0 CLA
+   14benz_solv: box 36.00 A (PME grid 36), 1461 waters, SOD 4 (0.152 M), CLA 4 (0.152 M)
 
 The 11 ligands fit in one group, ``{1: [1, 2, 3, 4, 5, 6], 2: [1, 2, 3, 4, 5]}``, the
-group the minimal example runs. The core, substituents and charges in ``systems/14benz_build`` are those of
+group the minimal example runs. The ligand is neutral, so the four ion pairs are the
+0.15 M salt alone (`Ions and salt`_).
+
+The core, substituents and charges in ``systems/14benz_build`` are those of
 ``examples/minimal/14benz/prep``, which msld-py-prep wrote for the same ligands.
 
 Groups
@@ -366,13 +369,34 @@ minimization at the start of every simulation relaxes the remaining contacts. Fo
 c-Met kinase domain (285 residues) with an 11-ligand series, the protein leg is an
 80.2 Å box with 15,137 waters, built in under 3 s on one CPU core.
 
-Counter ions (``SOD`` or ``--cation POT``, and ``CLA``) neutralize the box, and
-``--salt`` adds that concentration of salt (mol/L, from the number of waters). Each ion
-replaces a randomly chosen water at least 5 Å from the solute and from the other ions;
-``--seed`` makes the choice reproducible. The protein's charge is the sum of its
-residues and terminal patches in the CHARMM topology (``--protein-charge`` gives it
-directly). For the c-Met kinase domain, the protein carries +5 e and the leg gets 5
-``CLA``.
+Ions and salt
+~~~~~~~~~~~~~
+
+Every leg is salted and neutral. ``--salt`` sets the salt added beyond neutralization in
+mol/L, and defaults to **0.15 M, physiological saline**; ``--salt 0`` adds counter ions
+only. ``--cation`` and ``--anion`` name the salt's ions by their CHARMM residue names:
+
+.. code-block:: bash
+
+   mllf prep ligands --name kinase --out systems                      # 0.15 M NaCl
+   mllf prep ligands --name kinase --salt 0.15 --cation POT --out systems   # 0.15 M KCl
+   mllf prep ligands --name kinase --salt 0 --out systems             # counter ions only
+
+The cation may be ``SOD``, ``POT``, ``LIT``, ``RUB``, ``CES``, ``MG``, ``CAL``, ``BAR``,
+``ZN2`` or ``CD2``, and the anion ``CLA``, the only one CHARMM36 parameterizes
+(``toppar_water_ions.str``). The charges are taken from that file, so a 2:1 salt is
+built as such: one formula unit of ``--cation CAL`` is one Ca²⁺ and two Cl⁻.
+
+The amount of salt follows the number of waters, at 55.5 mol/L for water itself, and the
+ions that neutralize the solute are added on top. A charged solute therefore ends with
+slightly more of one ion than the other, and ``prep_summary.json`` reports what each
+species actually reaches (``ion_molarity``) next to the counts. For the c-Met kinase
+domain, the protein carries +5 e, so its leg takes 5 ``CLA`` more than ``SOD``.
+
+Each ion replaces a randomly chosen water at least 5 Å from the solute and from the
+other ions; ``--seed`` makes the choice reproducible. The protein's charge is the sum of
+its residues and terminal patches in the CHARMM topology (``--protein-charge`` gives it
+directly).
 
 Waters are split into segments of at most 9,999 residues (``WT00``, ``WT01``, ...),
 since a PDB residue number has four columns.

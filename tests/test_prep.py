@@ -296,6 +296,40 @@ def test_ion_counts_neutralize_and_add_salt(charge, waters, salt, expected):
     assert solv.ion_counts(charge, waters, salt) == expected
 
 
+def test_default_salt_is_physiological_saline():
+    # 5550 waters is 100 L of 55.5 M water, so 0.15 M is 15 formula units
+    assert solv.ion_counts(0.0, 5550) == (15, 15)
+    assert solv.DEFAULT_SALT_M == 0.15
+    assert (solv.DEFAULT_CATION, solv.DEFAULT_ANION) == ('SOD', 'CLA')
+
+
+def test_ion_counts_follow_the_chosen_ions_charges():
+    # CaCl2: one formula unit is one Ca2+ and two Cl-, and the salt stays neutral
+    assert solv.ion_counts(0.0, 5550, 0.15, cation='CAL') == (15, 30)
+    # a -1 solute takes one more divalent cation, which overshoots by +1, so one more
+    # anion corrects it
+    assert solv.ion_counts(-1.0, 5550, 0.0, cation='CAL') == (1, 1)
+    assert solv.ion_counts(-2.0, 5550, 0.0, cation='CAL') == (1, 0)
+    assert solv.ion_counts(2.0, 5550, 0.0, cation='CAL') == (0, 2)
+    for counts in (solv.ion_counts(0.0, 5550, 0.15, 'POT'),
+                   solv.ion_counts(0.0, 5550, 0.15, 'LIT')):
+        assert counts == (15, 15)
+
+
+def test_unknown_or_wrongly_signed_ions_are_refused():
+    with pytest.raises(ValueError, match='not an ion CHARMM36 parameterizes'):
+        solv.ion_counts(0.0, 1000, 0.15, cation='NA')      # the PDB name, not CHARMM's
+    with pytest.raises(ValueError, match='not a cation and an anion'):
+        solv.ion_counts(0.0, 1000, 0.15, cation='CLA', anion='CLA')
+    with pytest.raises(ValueError, match='negative'):
+        solv.ion_counts(0.0, 1000, -0.1)
+
+
+def test_molarity_is_set_by_the_water_count():
+    assert solv.molarity(15, 5550) == pytest.approx(0.15)
+    assert solv.molarity(0, 0) == 0.0
+
+
 def test_fractional_net_charge_is_refused():
     with pytest.raises(ValueError, match='not an integer'):
         solv.ion_counts(0.4, 1000)
@@ -390,13 +424,14 @@ def _box_lines(script):
 
 
 def test_solvent_leg_is_centered_solvated_and_complete(tmp_path):
-    summary = write_leg(PY_PREP_BUILD, tmp_path / 'benz_solv', 'benz', [6, 5], 0.0)
+    summary = write_leg(PY_PREP_BUILD, tmp_path / 'benz_solv', 'benz', [6, 5], 0.0,
+                        salt_molar=0.0)
     prep = tmp_path / 'benz_solv' / 'prep'
     for f in ['core.rtf', 'core.pdb', 'full_ligand.prm', 'site2_sub5_frag.pdb',
               'site1_sub6_pres.rtf', 'solvent.pdb', 'segments.txt', 'cubic.xtl',
               'alf_info.py', 'segments/wt00.pdb']:
         assert (prep / f).is_file(), f
-    assert not (prep / 'segments' / 'ions.pdb').exists()     # neutral ligand
+    assert not (prep / 'segments' / 'ions.pdb').exists()   # neutral ligand, no salt asked
     box, grid = _box_lines((tmp_path / 'benz_solv' / 'msld_flat.py').read_text())
     assert float(box) == pytest.approx(summary['box_a']) and int(grid) == summary['pmegrid']
     # core and fragments move together: same shift as msld-py-prep's coordinates
@@ -405,6 +440,33 @@ def test_solvent_leg_is_centered_solvated_and_complete(tmp_path):
     for r in parse_pdb_records(PY_PREP_BUILD / 'site1_sub2_frag.pdb'):
         np.testing.assert_allclose(moved[r['name']], r['xyz'] + shift, atol=2e-3)
     assert 'alf_info' in (prep / 'alf_info.py').read_text()
+
+
+def test_salt_is_added_on_top_of_neutralization(tmp_path):
+    lig = np.array([r['xyz'] for r in parse_pdb_records(PY_PREP_BUILD / 'core.pdb')])
+    records = [(name, 'LYS', i + 1, 'PROA', lig.mean(axis=0) + [4.0, i * 3.83 + dx - 6, 0.0])
+               for i in range(3) for name, dx in [('N', 0.0), ('CA', 1.46), ('C', 2.5)]]
+    write_pdb(tmp_path / 'p.pdb', records)
+    (tmp_path / 'top_all36_prot.rtf').write_text(TOPOLOGY)
+    summary = write_leg(PY_PREP_BUILD, tmp_path / 'benz_prot', 'benz', [6, 5], 0.0,
+                        protein_pdb=tmp_path / 'p.pdb', toppar=tmp_path)   # default salt
+    # the protein is +3, so the chlorides are the salt's share plus three to neutralize
+    assert summary['anions']['CLA'] - summary['cations']['SOD'] == 3
+    assert summary['ion_molarity']['SOD'] == pytest.approx(0.15, abs=0.02)
+
+
+def test_leg_adds_the_salt_asked_for(tmp_path):
+    summary = write_leg(PY_PREP_BUILD, tmp_path / 'benz_solv', 'benz', [6, 5], 0.0,
+                        salt_molar=0.15, cation='POT')
+    assert set(summary['cations']) == {'POT'} and set(summary['anions']) == {'CLA'}
+    assert summary['ion_molarity']['POT'] == pytest.approx(0.15, abs=0.01)
+    assert summary['ion_molarity']['CLA'] == pytest.approx(0.15, abs=0.01)
+    ions = parse_pdb_records(tmp_path / 'benz_solv' / 'prep' / 'segments' / 'ions.pdb')
+    assert {r['resname'] for r in ions} == {'POT', 'CLA'}
+    assert {r['name'] for r in ions} == {'POT', 'CLA'}        # CHARMM's own atom names
+    assert {r['segid'] for r in ions} == {'IONS'}
+    assert 'IONS prep/segments/ions.pdb NONE NONE ions' in (
+        tmp_path / 'benz_solv' / 'prep' / 'segments.txt').read_text()
 
 
 def test_protein_leg_adds_counter_ions_and_refuses_wrong_frames(tmp_path):
@@ -419,9 +481,9 @@ def test_protein_leg_adds_counter_ions_and_refuses_wrong_frames(tmp_path):
     (tmp_path / 'top.rtf').write_text(TOPOLOGY)
     (tmp_path / 'top_all36_prot.rtf').write_text(TOPOLOGY)
     summary = write_leg(PY_PREP_BUILD, tmp_path / 'benz_prot', 'benz', [6, 5], 0.0,
-                        protein_pdb=tmp_path / 'p.pdb', toppar=tmp_path)
+                        protein_pdb=tmp_path / 'p.pdb', toppar=tmp_path, salt_molar=0.0)
     assert summary['protein_charge'] == pytest.approx(3.0)
-    assert summary['anions'] == {'CLA': 3}
+    assert summary['anions'] == {'CLA': 3}       # neutralizing only, no salt asked
     prep = tmp_path / 'benz_prot' / 'prep'
     segs = (prep / 'segments.txt').read_text()
     assert 'PROA prep/segments/proa.pdb NTER CTER protein' in segs
@@ -432,7 +494,7 @@ def test_protein_leg_adds_counter_ions_and_refuses_wrong_frames(tmp_path):
     write_pdb(tmp_path / 'far.pdb', far)
     with pytest.raises(ValueError, match='coordinate frame'):
         write_leg(PY_PREP_BUILD, tmp_path / 'x_prot', 'benz', [6, 5], 0.0,
-                  protein_pdb=tmp_path / 'far.pdb', toppar=tmp_path)
+                  protein_pdb=tmp_path / 'far.pdb', toppar=tmp_path, salt_molar=0.0)
 
 
 def test_prep_command_writes_build_and_solvent_leg(tmp_path):
@@ -660,7 +722,7 @@ def _gapped_pdb(path, gap=(3, 4)):
     """Three-residue-per-chain backbones with a gap in chain B, as a crystal file would."""
     records = []
     for chain, resids in (('A', [1, 2]), ('B', [1, 2, 5, 6])):
-        for i, resid in enumerate(resids):
+        for resid in resids:
             base = np.array([3.8 * resid, 0.0, 0.0 if chain == 'A' else 10.0])
             for name, dx in [('N', 0.0), ('CA', 1.46), ('C', 2.5)]:
                 records.append((name, 'ALA', resid, f'PRO{chain}', base + [dx, 0.0, 0.0]))
@@ -748,3 +810,20 @@ def test_segment_kinds_tell_water_and_ions_from_chains(resnames, patch, expected
     from mllf.prep.system import _segment_kind
     records = [{'resname': r} for r in resnames]
     assert _segment_kind(records, patch) == expected
+
+
+def test_a_kept_ligand_that_no_longer_matches_the_table_is_refused(tmp_path, monkeypatch):
+    """A rerun keeps written files, so an edited SMILES must not be used silently."""
+    import shutil
+
+    from mllf.prep.smiles import ligands_from_smiles
+    monkeypatch.setattr(shutil, 'which', lambda name: None)
+    out = tmp_path / 'ligands'
+    table = _table(tmp_path, [('11', 'c1ccccc1'), ('12', 'Oc1ccccc1')])
+    assert not ligands_from_smiles(table, out, LIGANDS / '11.mol2')
+    # the table now asks for a protonated amine where the written file is neutral
+    edited = _table(tmp_path, [('11', 'c1ccccc1'), ('12', '[NH3+]c1ccccc1')], 'edited.csv')
+    with pytest.raises(ValueError, match='no longer match the table'):
+        ligands_from_smiles(edited, out, LIGANDS / '11.mol2')
+    # the same table runs again without complaint
+    assert not ligands_from_smiles(table, out, LIGANDS / '11.mol2')

@@ -11,6 +11,7 @@
       box_edge
       ion_counts
       load_water_box
+      molarity
       place_ions
       pme_grid
       solvate

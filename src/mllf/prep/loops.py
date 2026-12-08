@@ -239,7 +239,8 @@ def model_loops(pdb_in, pdb_out, sequences: dict | None = None, max_loop: int = 
         return report
 
     try:
-        from modeller import Environ, Selection, log as mlog          # noqa: N813
+        from modeller import Environ, Selection
+        from modeller import log as mlog  # noqa: N813
         from modeller.automodel import AutoModel, refine
     except ImportError as err:
         raise ImportError(
