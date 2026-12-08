@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/pbowling/mllf/main/docs/mllf_logo.png"
+  <img src="https://raw.githubusercontent.com/pbowling/mllf/main/docs/mllf_logo_v2.png"
        alt="mllf logo" width="260">
 </p>
 

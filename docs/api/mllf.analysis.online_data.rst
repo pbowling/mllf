@@ -1,4 +1,4 @@
-mllf.analysis.online\_data
+﻿mllf.analysis.online\_data
 ==========================
 
 .. automodule:: mllf.analysis.online_data
@@ -21,6 +21,7 @@ mllf.analysis.online\_data
       load_online
       parse_epoch_log
       scan_runs
+      truncate_epochs
    
    .. rubric:: Classes
 

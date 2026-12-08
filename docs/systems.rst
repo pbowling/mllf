@@ -77,33 +77,33 @@ subset, as in the paper.
      - solvent, vacuum
      - 54
      - 54
-     - heteroaromatic rings 13, amides 9, sulfonamides 6, ketones 5, amines 5, phosphorus
-       5, halogens, nitro, ester, carboxylic acid
+     - heteroaromatic rings, amides, sulfonamides, ketones, amines, phosphorus, 
+       halogens, nitro, ester, carboxylic acid
      - experimental ΔG\ :sub:`hyd` in FreeSolv :cite:`DuaKyuLoe17`
    * - 1,2-Disubstituted benzenes and 2-fluorophenyl heteroaryls :cite:`VilCerHay22`
      - solvent, vacuum
      - 10
      - 10
-     - F, Cl, Br, I; heteroaromatic rings 4; amides 3
+     - F, Cl, Br, I; heteroaromatic rings; amides
      - experimental ΔG\ :sub:`hyd` in FreeSolv :cite:`DuaKyuLoe17`
    * - Benzo-fused ring systems :cite:`VilCerHay22`
      - solvent, vacuum
      - 41
      - 41
-     - heteroaromatic rings 30, aromatic rings 10, amides 7, saturated rings 6
+     - heteroaromatic rings; aromatic rings; amides; saturated rings
      - experimental ΔG\ :sub:`hyd` in FreeSolv :cite:`DuaKyuLoe17`
    * - 1,4-Disubstituted benzenes :cite:`HayCerAba24`
      - solvent, vacuum
      - 6 × 5
      - 27
-     - alkyl, alcohols 2, ketones 2
+     - alkyl, alcohols, ketones
      - experimental ΔG\ :sub:`hyd` :cite:`DuaKyuLoe17`;
        λD ΔΔG\ :sub:`hyd` :cite:`HayCerAba24`
    * - 4-Aminoquinazolines from ChEMBL :cite:`VilCerHay22`
      - solvent, vacuum
      - 19 × 24
      - 456
-     - amines 24, aromatic rings 18, ethers 6, F, Cl, Br, I, CF\ :sub:`3`, nitro
+     - amines, aromatic rings, ethers, F, Cl, Br, I, CF\ :sub:`3`, nitro
      - none published; the series was built for a method test
    * - FAAH inhibitors :cite:`VilCerHay22`
 
@@ -111,7 +111,7 @@ subset, as in the paper.
      - solvent, vacuum
      - 32
      - 32
-     - F 14, CF\ :sub:`3` 11, ethers 11, Cl 5, nitrile
+     - F, CF\ :sub:`3`, ethers, Cl, nitrile
      - experimental IC\ :sub:`50` and ΔG\ :sub:`bind`
        :cite:`SahShiMir18`; MSλD ΔG\ :sub:`bind`
        :cite:`VilCerHay22`
@@ -121,7 +121,7 @@ subset, as in the paper.
      - solvent, protein
      - 8 × 8 × 8
      - 512
-     - F 6, Cl 3, CF\ :sub:`3` 3, nitriles 3, alcohols 3, ethers 3
+     - F, Cl, CF\ :sub:`3`, nitriles, alcohols, ethers
      - experimental EC\ :sub:`50` :cite:`LeeGalFre13, LeeFreGal14`;
        MSλD ΔΔG\ :sub:`bind` :cite:`VilArmHay18, BowVilBro26`
    * - Abl kinase, wild type and T315I :cite:`LieHayBro25`
@@ -131,7 +131,7 @@ subset, as in the paper.
      - solvent, protein (wild type), protein (T315I)
      - 11
      - 11
-     - aromatic rings 11, alcohols 3, ethers 3, F, Cl
+     - aromatic rings, alcohols, ethers, F, Cl
      - experimental, MMλD and single-molecule λD
        ΔΔG\ :sub:`bind` :cite:`LieHayBro25`
    * - c-Met kinase :cite:`RobHayDin23`
@@ -140,7 +140,7 @@ subset, as in the paper.
      - solvent, protein, vacuum
      - 11
      - 11
-     - heteroaromatic rings 9, amides 2
+     - heteroaromatic rings, amides
      - experimental ΔG\ :sub:`bind`; LaDyBUGS, λD and TI/MBAR
        ΔG\ :sub:`bind` :cite:`RobHayDin23`
    * - DNA ligase :cite:`RobHayDin23`
@@ -149,7 +149,7 @@ subset, as in the paper.
      - solvent, protein, vacuum
      - 7
      - 7
-     - F 2, Cl, CF\ :sub:`3`, saturated ring
+     - F, Cl, CF\ :sub:`3`, saturated ring
      - experimental ΔG\ :sub:`bind`; LaDyBUGS, λD and TI/MBAR
        ΔG\ :sub:`bind` :cite:`RobHayDin23`
    * - MUP1 :cite:`RobHayDin23`
@@ -167,7 +167,7 @@ subset, as in the paper.
      - solvent, protein, vacuum
      - 10
      - 10
-     - F 4, Br 2, CF\ :sub:`3` 2, heteroaromatic rings 4
+     - F, Br, CF\ :sub:`3`, heteroaromatic rings
      - experimental ΔG\ :sub:`bind`; LaDyBUGS, λD and TI/MBAR
        ΔG\ :sub:`bind` :cite:`RobHayDin23`
    * - BACE :cite:`WanWuDen15`
@@ -176,7 +176,7 @@ subset, as in the paper.
      - solvent, protein
      - 15 × 17
      - 255
-     - heteroaromatic rings 15, aromatic rings 8, saturated rings 6, nitriles 2
+     - heteroaromatic rings, aromatic rings, saturated rings, nitriles
      - experimental and FEP+ ΔG\ :sub:`bind` and ΔΔG\ :sub:`bind`
        :cite:`WanWuDen15`
    * - CDK2 :cite:`WanWuDen15`
@@ -185,7 +185,7 @@ subset, as in the paper.
      - solvent, protein
      - 16
      - 16
-     - sulfonamides 5, ethers 3, alcohols 2, Cl, Br
+     - sulfonamides, ethers, alcohols, Cl, Br
      - experimental and FEP+ ΔG\ :sub:`bind` and ΔΔG\ :sub:`bind`
        :cite:`WanWuDen15`
    * - JNK1 :cite:`WanWuDen15`
@@ -194,7 +194,7 @@ subset, as in the paper.
      - solvent, protein
      - 5 × 21
      - 85
-     - aromatic rings 21, ethers 17, sulfonyl 3, Cl, Br
+     - aromatic rings, ethers, sulfonyl, Cl, Br
      - experimental and FEP+ ΔG\ :sub:`bind` and ΔΔG\ :sub:`bind`
        :cite:`WanWuDen15`
    * - MCL1 :cite:`WanWuDen15`
@@ -203,7 +203,7 @@ subset, as in the paper.
      - solvent, protein
      - 22 × 11
      - 242
-     - aromatic rings 33, heteroaromatic rings 13, Cl 12, carboxylic acids 11
+     - aromatic rings, heteroaromatic rings, Cl, carboxylic acids
      - experimental and FEP+ ΔG\ :sub:`bind` and ΔΔG\ :sub:`bind`
        :cite:`WanWuDen15`
    * - p38 MAP kinase :cite:`WanWuDen15`
@@ -212,7 +212,7 @@ subset, as in the paper.
      - solvent (the protein leg is a test system)
      - 16 × 12
      - 168
-     - amines 16, amides 13, ring N 12, alcohols 8, sulfonyl 7, saturated rings 8
+     - amines, amides, ring N, alcohols, sulfonyl, saturated rings
      - experimental and FEP+ ΔG\ :sub:`bind` :cite:`WanWuDen15`;
        MSλD ΔΔG\ :sub:`bind` for all 192 ligands :cite:`HayCerAba24`
    * - PTP1B :cite:`WanWuDen15`
@@ -221,7 +221,7 @@ subset, as in the paper.
      - solvent, protein
      - 20 × 4
      - 80
-     - amines 13, saturated rings 11, amides 6, sulfonamides 4
+     - amines, saturated rings, amides, sulfonamides
      - experimental and FEP+ ΔG\ :sub:`bind` and ΔΔG\ :sub:`bind`
        :cite:`WanWuDen15`
    * - Thrombin :cite:`WanWuDen15`
@@ -230,7 +230,7 @@ subset, as in the paper.
      - solvent, protein
      - 11
      - 11
-     - aromatic rings 11, F, Cl, Br, I
+     - aromatic rings, F, Cl, Br, I
      - experimental and FEP+ ΔG\ :sub:`bind` and ΔΔG\ :sub:`bind`
        :cite:`WanWuDen15`
    * - TYK2 :cite:`WanWuDen15`
@@ -239,7 +239,7 @@ subset, as in the paper.
      - solvent, protein
      - 16
      - 16
-     - amides 16, saturated rings 8
+     - amides, saturated rings
      - experimental and FEP+ ΔG\ :sub:`bind` and ΔΔG\ :sub:`bind`
        :cite:`WanWuDen15`
    * - HSP90, Raman et al. subsets :cite:`RamPauHay20`
@@ -818,7 +818,7 @@ comparison with iterative flattening on them is a test on unseen data.
      - solvent, protein
      - 8 × 8 × 8
      - 512
-     - F 6, Cl 3, CF\ :sub:`3` 3, nitriles 3, alcohols 3, ethers 3
+     - F, Cl, CF\ :sub:`3`, nitriles, alcohols, ethers
      - experimental EC\ :sub:`50` for eight combinations
        :cite:`LeeGalFre13, LeeFreGal14`; MSλD ΔΔG\ :sub:`bind` :cite:`BowVilBro26`
    * - p38 MAP kinase in the protein :cite:`WanWuDen15`
@@ -836,7 +836,7 @@ comparison with iterative flattening on them is a test on unseen data.
      - solvent, protein
      - 10
      - 10
-     - amides 4, sulfonamides 2, amines 2, saturated rings 2
+     - amides, sulfonamides, amines, saturated rings
      - experimental IC\ :sub:`50` and ΔG\ :sub:`bind`, and MSλD ΔΔG\ :sub:`bind` in
        four protein and ligand force-field combinations :cite:`GarKhoMiz24`
    * - Proteinase 3 (PR3) :cite:`GarKhoMiz24`

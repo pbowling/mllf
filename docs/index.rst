@@ -1,4 +1,4 @@
-.. image:: mllf_logo.png
+.. image:: mllf_logo_v2.png
   :align: center
   :width: 300px
 

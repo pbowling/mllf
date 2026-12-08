@@ -25,3 +25,169 @@
 .rst-content h3 {
     margin-top: 1.8em;
 }
+
+/* ---- Colour scheme --------------------------------------------------------------
+   Values are the PALETTE / EXTENDED colours from src/mllf/analysis/style.py, so the
+   documentation matches the figures. Keep the two in sync by hand. */
+:root {
+    --mllf-plum: #70307B;
+    --mllf-plum-mid: #B98AC4;
+    --mllf-plum-deep: #3F1846;
+    --mllf-orange: #EB961E;
+    --mllf-orange-dark: #A8620A;
+    --mllf-forest: #104921;
+    --mllf-forest-deep: #06280F;
+    --mllf-lavender: #E2CCEC;
+    --mllf-apricot: #F5CA8E;
+    --mllf-sage: #B0D5AF;
+    --mllf-mist: #F1F1F1;
+}
+
+/* Sidebar and top bar */
+.wy-side-nav-search,
+.wy-nav-top {
+    background-color: var(--mllf-plum);
+}
+.wy-side-nav-search input[type=text] {
+    border-color: var(--mllf-plum-deep);
+}
+.wy-nav-side {
+    background: var(--mllf-plum-deep);
+}
+.wy-side-nav-search > a,
+.wy-side-nav-search .wy-dropdown > a {
+    color: #fff;
+}
+.wy-menu-vertical header,
+.wy-menu-vertical p.caption {
+    color: var(--mllf-orange);
+}
+.wy-menu-vertical a {
+    color: var(--mllf-lavender);
+}
+.wy-menu-vertical a:hover,
+.wy-menu-vertical li.current > a:hover,
+.wy-menu-vertical li.toctree-l2.current > a:hover {
+    background-color: var(--mllf-plum);
+    color: #fff;
+}
+.wy-menu-vertical li.current {
+    background: var(--mllf-lavender);
+}
+.wy-menu-vertical li.current > a,
+.wy-menu-vertical li.current li > a {
+    color: var(--mllf-plum-deep);
+    border-color: var(--mllf-plum-mid);
+}
+.wy-menu-vertical li.current a:hover {
+    background: var(--mllf-plum-mid);
+}
+.wy-menu-vertical li.toctree-l1.current > a {
+    background: var(--mllf-plum-mid);
+    border-color: var(--mllf-plum);
+}
+.wy-menu-vertical li.toctree-l2.current > a,
+.wy-menu-vertical li.toctree-l2.current li.toctree-l3 > a {
+    background: var(--mllf-mist);
+}
+.wy-menu-vertical li.on a,
+.wy-menu-vertical li.current > a {
+    border-right-color: var(--mllf-plum-mid);
+}
+.wy-nav-content-wrap {
+    background: var(--mllf-mist);
+}
+
+/* Links */
+a,
+.rst-content a,
+.rst-content a:visited {
+    color: var(--mllf-plum);
+}
+a:hover,
+.rst-content a:hover {
+    color: var(--mllf-orange-dark);
+}
+.wy-side-nav-search > div.version {
+    color: var(--mllf-lavender);
+}
+
+/* Inline code and code blocks */
+.rst-content code.literal,
+.rst-content tt.literal,
+code.docutils.literal.notranslate {
+    color: var(--mllf-forest);
+    background: #fff;
+    border-color: var(--mllf-sage);
+}
+.rst-content .highlight,
+.rst-content pre.literal-block,
+.rst-content div[class^="highlight"] {
+    background: var(--mllf-mist);
+    border-color: var(--mllf-plum-mid);
+}
+
+/* Tables */
+.rst-content table.docutils thead th,
+.rst-content table.field-list thead th,
+.wy-table thead th {
+    background-color: var(--mllf-lavender);
+    color: var(--mllf-plum-deep);
+}
+.wy-table-odd td,
+.wy-table-striped tr:nth-child(2n-1) td,
+.rst-content table.docutils:not(.field-list) tr:nth-child(2n-1) td {
+    background-color: var(--mllf-mist);
+}
+
+/* Admonitions: notes in green, cautions in orange, everything else in plum */
+.rst-content .admonition-title {
+    background: var(--mllf-plum);
+}
+.rst-content .admonition {
+    background: var(--mllf-mist);
+}
+.rst-content .note,
+.rst-content .tip,
+.rst-content .hint,
+.rst-content .important {
+    background: #eef6ee;
+}
+.rst-content .note .admonition-title,
+.rst-content .tip .admonition-title,
+.rst-content .hint .admonition-title,
+.rst-content .important .admonition-title {
+    background: var(--mllf-forest);
+}
+.rst-content .warning,
+.rst-content .attention,
+.rst-content .caution {
+    background: #fcf1de;
+}
+.rst-content .warning .admonition-title,
+.rst-content .attention .admonition-title,
+.rst-content .caution .admonition-title {
+    background: var(--mllf-orange-dark);
+}
+
+/* Headings, footer, buttons */
+.rst-content h1,
+.rst-content h2 {
+    color: var(--mllf-plum-deep);
+}
+.rst-content h3,
+.rst-content h4,
+.rst-content h5 {
+    color: var(--mllf-plum);
+}
+.rst-content .toctree-wrapper > p.caption,
+.rst-content .toctree-wrapper > p.caption .caption-text {
+    color: var(--mllf-plum-deep);
+}
+.rst-footer-buttons .btn,
+.btn-neutral {
+    color: var(--mllf-plum-deep) !important;
+}
+footer {
+    color: #555;
+}
