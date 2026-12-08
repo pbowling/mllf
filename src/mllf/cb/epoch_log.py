@@ -12,8 +12,11 @@ stage progress and validation::
       Group corrections: indolizine_solv/group01 (site s1 ratio 0.75)
       Validation: 7/48 held-out pairs good (14.6%); model accepted
       Model update: loss online 2.943 -> 2.694, replay 4.888 -> 4.457
-      Bias steps: median |step| b 2.31, c 4.33, skew 0.94, end 0.39; b grown 53, bisected 88,
-        unlocked 4; c up 57, down 26, unlocked 2; pinned 13, stranded 34, held-off ends 33
+      Group routes: 1benz_vac/group14: 100% sampled; carries on at full length;
+        1benz_vac/group12: 67% sampled; carries on at full length
+      Bias steps: median |step| b 2.31, c 4.33, skew 0.94, end 0.39;
+        b grown 53, bisected 88, unlocked 4; c up 57, down 26, unlocked 2;
+        pinned 13, stranded 34, held-off ends 33
       System               Stage          Epoch  Progress     Ref pairs  Retired  Train ns
       12benz_solvent       pairs_groups   13/20  0/3 groups   4/9        0           24.8
       ...
@@ -22,6 +25,9 @@ stage progress and validation::
 
 "Good" is each run length's own pair test (the stage's short test for short
 runs, the full test otherwise). Lines with nothing to report are left out.
+List lines (failed runs, groups passed, stage changes, ...) wrap at WIDTH
+characters between items, with an indented continuation; each group route
+starts its own line.
 ``parse_epoch_block`` reads a block back for the analysis scripts.
 """
 import re
@@ -43,6 +49,37 @@ def _frac(n: int, d: int) -> str:
 
 def _num(x, fmt='{:.2f}') -> str:
     return 'n/a' if x is None else fmt.format(x)
+
+
+WIDTH = 100                 # wrap list lines at this many characters
+CONTINUATION = '    '       # indent of a wrapped line's continuation
+
+
+def _wrapped(head: str, items: Sequence[str], sep: str = ', ',
+             one_per_line: bool = False) -> list[str]:
+    """``head`` followed by ``items`` joined by ``sep``, wrapped at WIDTH
+    between items (an item is never split) with CONTINUATION indenting the
+    continuation lines; one_per_line puts each item after the first on its own
+    line. ``_unwrap`` joins them back."""
+    lines = [head + (items[0] if items else '')]
+    for item in items[1:]:
+        if not one_per_line and len(lines[-1]) + len(sep) + len(item) <= WIDTH:
+            lines[-1] += sep + item
+        else:
+            lines[-1] += sep.rstrip()
+            lines.append(CONTINUATION + item)
+    return lines
+
+
+def _unwrap(block: str) -> str:
+    """The block with each wrapped line (_wrapped) joined back into one."""
+    out: list[str] = []
+    for line in block.splitlines():
+        if out and line.startswith(CONTINUATION) and not out[-1].startswith(CONTINUATION):
+            out[-1] += ' ' + line.strip()
+        else:
+            out.append(line)
+    return '\n'.join(out)
 
 
 def format_epoch_block(epoch: int, runs: dict[str, int], failed: Sequence[str] = (),
@@ -73,7 +110,7 @@ def format_epoch_block(epoch: int, runs: dict[str, int], failed: Sequence[str] =
              f"{runs.get('other', 0)} other pairs"]
     lines = [f"Epoch {epoch} Summary: {total} runs = " + ' + '.join(parts)]
     if failed:
-        lines.append("  Failed to run: " + ', '.join(failed))
+        lines += _wrapped("  Failed to run: ", failed)
     good = []
     for lab, ps in (('short', pair_short), ('full-length', pair_full)):
         if ps and ps.get('total'):
@@ -81,20 +118,20 @@ def format_epoch_block(epoch: int, runs: dict[str, int], failed: Sequence[str] =
     if good:
         lines.append("  Pair runs good: " + ', '.join(good))
     if groups_run or groups_passed:
-        lines.append(f"  Groups: {groups_run} run, {len(groups_passed)} passed"
-                     + (": " + ', '.join(groups_passed) if groups_passed else ''))
+        lines += _wrapped(f"  Groups: {groups_run} run, {len(groups_passed)} passed"
+                          + (": " if groups_passed else ''), groups_passed)
     if groups_reopened:
-        lines.append("  Groups back to pairs: " + ', '.join(
-            f"{g} ({n} pairs reopened)" for g, n in groups_reopened))
+        lines += _wrapped("  Groups back to pairs: ",
+                          [f"{g} ({n} pairs reopened)" for g, n in groups_reopened])
     if groups_paired:
-        lines.append("  Pairs alongside groups: " + ', '.join(
-            f"{g} ({n} pairs reopened)" for g, n in groups_paired))
-    if groups_routed:
-        lines.append("  Group routes: " + '; '.join(groups_routed))
+        lines += _wrapped("  Pairs alongside groups: ",
+                          [f"{g} ({n} pairs reopened)" for g, n in groups_paired])
+    if groups_routed:   # a route reads as a clause (with its own '; '): one per line
+        lines += _wrapped("  Group routes: ", groups_routed, sep='; ', one_per_line=True)
     if groups_holdoff:
-        lines.append("  Groups with a held-off endpoint: " + ', '.join(groups_holdoff))
+        lines += _wrapped("  Groups with a held-off endpoint: ", groups_holdoff)
     if groups_corrected:
-        lines.append("  Group corrections: " + ', '.join(groups_corrected))
+        lines += _wrapped("  Group corrections: ", groups_corrected)
     if validation and validation.get('total'):
         lines.append("  Validation: "
                      f"{_frac(int(validation.get('both', 0)), int(validation['total']))}"
@@ -108,17 +145,16 @@ def format_epoch_block(epoch: int, runs: dict[str, int], failed: Sequence[str] =
     if hindsight:
         med = hindsight.get('median_step') or {}
         names = (('linear', 'b'), ('quadratic', 'c'), ('skew', 'skew'), ('end', 'end'))
-        lines.append("  Bias steps: median |step| "
-                     + ', '.join(f"{lab} {_num(med.get(d))}" for d, lab in names if d in med)
-                     + f"; b grown {hindsight.get('b_grown', 0)}, "
-                     f"bisected {hindsight.get('b_bisected', 0)}, "
-                     f"unlocked {hindsight.get('b_unlocked', 0)}"
-                     + f"; c up {hindsight.get('c_up', 0)}, "
-                     f"down {hindsight.get('c_down', 0)}, "
-                     f"unlocked {hindsight.get('c_unlocked', 0)}"
-                     + f"; pinned {hindsight.get('pinned', 0)}, "
-                     f"stranded {hindsight.get('stranded', 0)}, "
-                     f"held-off ends {hindsight.get('held_off', 0)}")
+        lines += _wrapped("  Bias steps: ", [
+            "median |step| " + ', '.join(f"{lab} {_num(med.get(d))}"
+                                         for d, lab in names if d in med),
+            f"b grown {hindsight.get('b_grown', 0)}, "
+            f"bisected {hindsight.get('b_bisected', 0)}, "
+            f"unlocked {hindsight.get('b_unlocked', 0)}",
+            f"c up {hindsight.get('c_up', 0)}, down {hindsight.get('c_down', 0)}, "
+            f"unlocked {hindsight.get('c_unlocked', 0)}",
+            f"pinned {hindsight.get('pinned', 0)}, stranded {hindsight.get('stranded', 0)}, "
+            f"held-off ends {hindsight.get('held_off', 0)}"], sep='; ')
     if systems:
         w = max(20, max(len(r['system']) for r in systems) + 1)
         sw = max(14, max(len(str(r['stage'])) for r in systems) + 1)
@@ -135,9 +171,9 @@ def format_epoch_block(epoch: int, runs: dict[str, int], failed: Sequence[str] =
                          f"{ref_s:10s} {('-' if ret is None else str(ret)):8s} "
                          f"{r.get('ns') or 0.0:8.1f}")
     if stage_changes:
-        lines.append("  Stage changes: " + '; '.join(
+        lines += _wrapped("  Stage changes: ", [
             f"{c['system']} {c['stage']} -> {c['next'] or 'done'} "
-            f"({REASON_WORDS.get(c['reason'], c['reason'])})" for c in stage_changes))
+            f"({REASON_WORDS.get(c['reason'], c['reason'])})" for c in stage_changes], sep='; ')
     if ns_train is not None:
         lines.append(f"  Simulated ns: training {ns_train:.1f}" + (
             f", validation {ns_validation:.1f} (not counted)" if ns_validation else ''))
@@ -167,7 +203,9 @@ def parse_epoch_block(block: str) -> dict:
     'gate': 'restored' | 'best' | 'accepted' | None, 'regression': (online
     before, after, replay before, after), 'median_step': {head: value},
     'systems': [row dicts], 'changes': {system: (next, reason)}}; keys
-    without a line are missing."""
+    without a line are missing. Wrapped lines (older logs have none) are
+    joined back first."""
+    block = _unwrap(block)
     out: dict = {}
     m = _GOOD_RE.search(block)
     if m:

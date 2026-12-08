@@ -65,3 +65,24 @@ def test_empty_parts_are_left_out():
                   stage_changes=[], pair_full=None)
     assert 'Failed' not in text and 'Groups' not in text and 'Validation' not in text
     assert 'Stage changes' not in text and 'full-length' not in text
+
+
+def test_long_lists_wrap_between_items_and_parse_back():
+    passed = [f'luis_bace_solvent/group{i:02d}' for i in range(1, 13)]
+    changes = [{'system': f'biovia_system{i}_protein', 'stage': 'groups_only', 'next': None,
+                'reason': 'criterion'} for i in range(8)]
+    routes = ['1benz_vac/group14: 100% sampled; carries on at full length',
+              '1benz_vac/group12: 67% sampled; carries on at full length']
+    text = _block(groups_run=20, groups_passed=passed, stage_changes=changes,
+                  groups_routed=routes)
+    lines = text.splitlines()
+    assert all(len(ln) <= 100 for ln in lines[1:])
+    # every item stays whole on one line
+    for item in passed + routes:
+        assert any(item in ln for ln in lines)
+    # each route starts its own line
+    assert lines.index('  Group routes: ' + routes[0] + ';') + 1 == lines.index('    ' + routes[1])
+    nb = parse_epoch_block(text.split('\n', 1)[1])
+    assert set(nb['changes']) == {c['system'] for c in changes}
+    assert nb['median_step']['linear'] == 2.31
+    assert [r['system'] for r in nb['systems']] == ['12benz_solvent', '1_FAAH_vac', 'x_vac']
